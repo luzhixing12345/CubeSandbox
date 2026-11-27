@@ -2345,7 +2345,7 @@ hybrid_payload="${INSTALL_PREFIX}/hybrid"
 # the installer-time toggle -- otherwise flipping the switch after install
 # fails with "cubestorcli is not executable: /usr/local/bin/cubestorcli".
 # The toggle keeps its other meanings: enabling the unit at boot and patching
-# Cubelet's [cow.hybrid] config (see scripts/cube-hybrid/mount.sh).
+# Cubelet's [cow.hybrid] config (see scripts/systemd/cube-hybrid-mount.sh).
 if [[ -d "${hybrid_payload}" ]]; then
   ensure_dir "${hybrid_payload}"
   ensure_file "${hybrid_payload}/bin/cubestorcli"

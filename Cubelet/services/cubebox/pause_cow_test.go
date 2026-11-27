@@ -744,3 +744,54 @@ func TestBestEffortDetachSnapshotMemory(t *testing.T) {
 	svc.bestEffortDetachSnapshotMemory(context.Background(), "xfs", snapID, "sb-destroyed")
 	require.Empty(t, detached)
 }
+
+func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T) {
+	origGet := getLocalSnapshotForFn
+	origList := listCubeboxesForTest
+	origDeactivate := deactivateSnapshotMemoryForFn
+	t.Cleanup(func() {
+		getLocalSnapshotForFn = origGet
+		listCubeboxesForTest = origList
+		deactivateSnapshotMemoryForFn = origDeactivate
+	})
+
+	snapID := "snap-async-detach-00000001"
+	listCubeboxesForTest = func() []*cubeboxstore.CubeBox { return nil }
+	getLocalSnapshotForFn = func(_ context.Context, _, id string) (*storage.SnapshotCatalogEntry, error) {
+		return &storage.SnapshotCatalogEntry{
+			SnapshotID: id,
+			Kind:       storage.CatalogKindPauseSnapshot,
+			MemoryVol:  "tpl-" + id + "-memory",
+			MemoryKind: storage.CowKindSnapshot,
+		}, nil
+	}
+
+	release := make(chan struct{})
+	done := make(chan struct {
+		ctxErr error
+		target string
+	}, 1)
+	deactivateSnapshotMemoryForFn = func(ctx context.Context, backend, name, kind string) error {
+		<-release
+		done <- struct {
+			ctxErr error
+			target string
+		}{ctxErr: ctx.Err(), target: backend + ":" + name + ":" + kind}
+		return nil
+	}
+
+	callerCtx, cancel := context.WithCancel(context.Background())
+	svc := &service{}
+	svc.detachPausedTombstoneMemoryAsync(callerCtx, "hybrid", snapID, "sb-origin")
+	// Cancel caller RPC context immediately to verify background detach survives it.
+	cancel()
+	close(release)
+
+	select {
+	case res := <-done:
+		require.NoError(t, res.ctxErr)
+		require.Equal(t, "hybrid:tpl-"+snapID+"-memory:snapshot", res.target)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async tombstone memory detach")
+	}
+}

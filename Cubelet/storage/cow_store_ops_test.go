@@ -454,3 +454,39 @@ func TestCommitRootfsForVsCommitPauseRootfsForHybridFollow(t *testing.T) {
 	require.NotContains(t, joined, "clone --follow true sb-1-rootfs-gen0 tpl-snap-live-rootfs")
 	require.Contains(t, joined, "clone --follow true sb-1-rootfs-gen0 tpl-snap-pause-rootfs")
 }
+
+func TestFlushObjectCacheForDispatchesToHybridAndNoOpsElsewhere(t *testing.T) {
+	hybridStore, calls := newFakeHybridStore(t)
+	mem := "tpl-snap-cache-flush-memory"
+	hybridTestImages(t, mem, 8192, hybridStore.localDir, hybridStore.sharedDir)
+	hybridStore.readDevice = func(device string) (hybridDeviceIdentity, error) {
+		return hybridDeviceIdentity{
+			Name:      mem,
+			Socket:    hybridStore.socketPath,
+			SizeBytes: 8192,
+		}, nil
+	}
+	dev, err := hybridStore.ResolveDevPath(context.Background(), mem, cowKindSnapshot)
+	require.NoError(t, err)
+
+	engine := &fakeCowEngine{}
+	prev := localStorage
+	t.Cleanup(func() { localStorage = prev })
+	localStorage = &local{
+		config: &Config{
+			StorageBackend: StorageBackendCow,
+			Cow:            CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}},
+		},
+		cowManager:    &XfsCow{engine: engine},
+		hybridManager: hybridStore,
+	}
+
+	*calls = nil
+	require.NoError(t, FlushObjectCacheFor(context.Background(), cow.BackendHybrid, mem, cowKindSnapshot))
+	require.Equal(t, []string{"flush --light --device " + dev}, *calls)
+	require.True(t, hybridStore.ownsDevice(mem))
+
+	// Non-hybrid stores without cacheFlusher are a no-op.
+	require.NoError(t, FlushObjectCacheFor(context.Background(), cow.BackendXFS, mem, cowKindSnapshot))
+	require.Empty(t, engine.deactivatedVolumes)
+}

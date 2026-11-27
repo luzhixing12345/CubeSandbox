@@ -715,7 +715,10 @@ func (s *service) updateWithPauseCow(
 	}
 	stageTimings.SpecWriteMS = durationMS(time.Since(specWriteStarted))
 	// Match CommitSandbox: after the guest is frozen, rootfs cloning and
-	// detaching the independent hybrid memory device can run together.
+	// flushing the independent hybrid memory device cache can run together.
+	// Hybrid keeps the memory device attached (with its page-cache pin) so a
+	// same-node Resume hits a warm page cache; cross-node Resume detaches the
+	// origin device asynchronously during tombstone cleanup.
 	// Always join rootfs before handling errors so cleanup cannot race it.
 	memoryFreezeStarted := time.Now()
 	var (
@@ -724,7 +727,7 @@ func (s *service) updateWithPauseCow(
 	)
 	if storage.IsHybridBackend(backend) {
 		memoryDeactivateStarted = true
-		memoryDeactivateErr = storage.DeactivateObjectFor(
+		memoryDeactivateErr = storage.FlushObjectCacheFor(
 			workCtx, backend, memoryObject.Name, memoryObject.Kind,
 		)
 	}
@@ -1215,12 +1218,29 @@ func buildPauseSnapshotCatalogEntry(
 
 var deactivateSnapshotMemoryForFn = storage.DeactivateObjectFor
 
-// bestEffortDetachSnapshotMemory detaches a hybrid snapshot's memory block
-// device on this node once no remaining live sandbox references snapID.
-// Base templates stay attached for reuse; runtime and pause snapshots are
-// detached without deleting their local/shared image files so NBD/NVMe slots
-// and cubestord FDs are released cleanly on Destroy, Rollback, and cross-node
-// Resume tombstone cleanup.
+const asyncDetachSnapshotMemoryTimeout = 30 * time.Second
+
+// detachPausedTombstoneMemoryAsync detaches the origin node's hybrid pause
+// snapshot memory device in the background after a cross-node Resume drops the
+// PAUSED tombstone, keeping the Resume RPC off the detach critical path.
+func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend, snapID, excludeSandboxID string) {
+	if strings.TrimSpace(snapID) == "" {
+		return
+	}
+	baseCtx := context.WithoutCancel(ctx)
+	go func() {
+		detachCtx, cancel := context.WithTimeout(baseCtx, asyncDetachSnapshotMemoryTimeout)
+		defer cancel()
+		s.bestEffortDetachSnapshotMemory(detachCtx, backend, snapID, excludeSandboxID)
+	}()
+}
+
+// bestEffortDetachSnapshotMemory detaches a hybrid pause snapshot's memory
+// block device on this node once no remaining live sandbox references snapID.
+// Base templates and runtime snapshots stay attached for warm reuse; pause
+// snapshots moved to another node via cross-node Resume are detached here
+// without deleting their local/shared image files so NBD/NVMe slots and
+// cubestord FDs are released cleanly on the origin node.
 func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, snapID, excludeSandboxID string) {
 	snapID = strings.TrimSpace(snapID)
 	if snapID == "" {

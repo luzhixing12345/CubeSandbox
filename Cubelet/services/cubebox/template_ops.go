@@ -408,17 +408,17 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 				rootfsReady <- rootfsCommitResult{object: object, err: commitErr}
 			}()
 
-			var deactivateErr error
+			var memoryFlushErr error
 			if storage.IsHybridBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
 				memoryDeactivateStarted = true
-				deactivateErr = storage.DeactivateObjectFor(
+				memoryFlushErr = storage.FlushObjectCacheFor(
 					frozenCtx, backend, payload.memory.Name, payload.memory.Kind,
 				)
 			}
 			rootfsResult := <-rootfsReady
 			rootfsObject, err = rootfsResult.object, rootfsResult.err
-			if err != nil || deactivateErr != nil {
-				return errors.Join(err, deactivateErr)
+			if err != nil || memoryFlushErr != nil {
+				return errors.Join(err, memoryFlushErr)
 			}
 			return frozenCtx.Err()
 		}, func() (err error) {
@@ -508,15 +508,26 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		rsp.Ret.RetMsg = fmt.Sprintf("invalid snapshot metadata: %v", err)
 		return rsp, nil
 	}
-	// Finalize snapshot volumes before returning. Hybrid drains memory writes
-	// into local cache and freezes the retained export. Its publisher completes
-	// local durability before uploading.
+	// Finalize snapshot volumes before returning. Hybrid keeps the captured
+	// memory device attached (with its page-cache pin) for warm local snapshot
+	// starts, and only pushes dirty block-device pages down to cubestord via
+	// flush --light; the background publisher fsyncs and merges to shared.
 	//
-	// The VMM does not fsync the memory device after dumping dirty pages, and
-	// the cubestor plugin only pwrite()s into the page cache, so without this
-	// even the plugin may not have received all captured bytes.
+	// The VMM does not fsync the memory device after dumping dirty pages, so
+	// without flush --light the daemon may not have received all captured bytes
+	// before the background publisher reads the local overlay file.
 	memoryToDeactivate := payload.memory
-	if memoryDeactivateStarted {
+	if storage.IsHybridBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
+		if !memoryDeactivateStarted {
+			if err := storage.FlushObjectCacheFor(publishPhaseCtx, backend, payload.memory.Name, payload.memory.Kind); err != nil {
+				cleanupArtifacts()
+				rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
+				rsp.Ret.RetMsg = fmt.Sprintf("failed to flush snapshot memory cache: %v", err)
+				return rsp, nil
+			}
+		}
+		memoryToDeactivate = nil
+	} else if memoryDeactivateStarted {
 		memoryToDeactivate = nil
 	}
 	if err := deactivateCowSnapshotObjectsOn(publishPhaseCtx, stepLog, backend, memoryToDeactivate, rootfsObject); err != nil {

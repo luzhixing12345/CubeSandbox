@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +32,6 @@ func hybridTestArgs(args []string) []string {
 	}
 	return args
 }
-
 // hybridTestImageData returns fake on-disk content carrying info fields for the
 // fake `cubestorcli overlay info` runner. Cubelet itself never decodes
 // Cubestor's binary header format.
@@ -1981,5 +1982,326 @@ func TestHybridPublisherPrunesExpiredAndForgottenStates(t *testing.T) {
 	}
 	if !hasActive {
 		t.Fatal("forget removed an in-flight publish state")
+	}
+}
+
+type fakePinCloser struct {
+	closed atomic.Int32
+	onClose func()
+}
+
+func (f *fakePinCloser) Close() error {
+	if f.closed.Add(1) == 1 && f.onClose != nil {
+		f.onClose()
+	}
+	return nil
+}
+
+func TestHybridMemoryPinTargetNames(t *testing.T) {
+	wantPin := []string{
+		"tpl-tpl-123-memory",
+		"tpl-snap-456-memory",
+		"tpl-alias-memory",
+	}
+	for _, name := range wantPin {
+		if !hybridMemoryPinTarget(name) {
+			t.Errorf("hybridMemoryPinTarget(%q) = false, want true", name)
+		}
+	}
+	wantSkip := []string{
+		"tpl-tpl-123-rootfs",
+		"tpl-tpl-123-build-rootfs",
+		"tpl-snap-456-rootfs",
+		"sb-abc-rootfs-gen0",
+		"sb-abc-memory",
+	}
+	for _, name := range wantSkip {
+		if hybridMemoryPinTarget(name) {
+			t.Errorf("hybridMemoryPinTarget(%q) = true, want false", name)
+		}
+	}
+}
+
+func TestHybridMemoryPinTemplateAndSnapshotLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		volName  string
+		resolve  func(*HybridStore, context.Context, string) (string, error)
+	}{
+		{
+			name:    "template memory via ResolveDevPath",
+			volName: "tpl-tpl-1-memory",
+			resolve: func(s *HybridStore, ctx context.Context, name string) (string, error) {
+				return s.ResolveDevPath(ctx, name, cowKindSnapshot)
+			},
+		},
+		{
+			name:    "snapshot memory via ResolveSnapshotMemory",
+			volName: "tpl-snap-1-memory",
+			resolve: func(s *HybridStore, ctx context.Context, name string) (string, error) {
+				return s.ResolveSnapshotMemory(ctx, name, cowKindSnapshot)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, _ := newFakeHybridStore(t)
+			hybridTestImages(t, tc.volName, 8192, store.localDir, store.sharedDir)
+
+			var mu sync.Mutex
+			var events []string
+			var openCount int
+			var openPins int
+
+			origRun := store.run
+			store.run = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+				sub := hybridTestArgs(args)
+				if len(sub) > 0 && sub[0] == "detach" {
+					mu.Lock()
+					events = append(events, fmt.Sprintf("detach:openPins=%d", openPins))
+					mu.Unlock()
+				}
+				return origRun(ctx, bin, args...)
+			}
+			store.openPin = func(path string) (io.Closer, error) {
+				mu.Lock()
+				openCount++
+				openPins++
+				events = append(events, "open:"+path)
+				mu.Unlock()
+				return &fakePinCloser{
+					onClose: func() {
+						mu.Lock()
+						openPins--
+						events = append(events, "close:"+path)
+						mu.Unlock()
+					},
+				}, nil
+			}
+
+			dev, err := tc.resolve(store, context.Background(), tc.volName)
+			if err != nil {
+				t.Fatalf("first resolve failed: %v", err)
+			}
+			// Second fast-path resolve must reuse the existing pin without opening another FD.
+			dev2, err := tc.resolve(store, context.Background(), tc.volName)
+			if err != nil || dev2 != dev {
+				t.Fatalf("second resolve got (%q, %v), want (%q, nil)", dev2, err, dev)
+			}
+			mu.Lock()
+			if openCount != 1 || openPins != 1 {
+				t.Fatalf("after 2 resolves: openCount=%d openPins=%d, want 1/1", openCount, openPins)
+			}
+			mu.Unlock()
+
+			// Deactivate must close the pin FD BEFORE invoking cubestorcli detach.
+			if err := store.DeactivateByKind(context.Background(), tc.volName, cowKindSnapshot); err != nil {
+				t.Fatalf("DeactivateByKind failed: %v", err)
+			}
+			mu.Lock()
+			gotEvents := append([]string(nil), events...)
+			gotOpenPins := openPins
+			mu.Unlock()
+			if gotOpenPins != 0 {
+				t.Fatalf("leaked pins after deactivate: openPins=%d", gotOpenPins)
+			}
+			want := []string{"open:" + dev, "close:" + dev, "detach:openPins=0"}
+			if strings.Join(gotEvents, ",") != strings.Join(want, ",") {
+				t.Fatalf("pin/detach order = %v, want %v", gotEvents, want)
+			}
+		})
+	}
+}
+
+func TestHybridMemoryPinSkipsNonMemoryVolumesAndRepinsAfterFailedDetach(t *testing.T) {
+	store, _ := newFakeHybridStore(t)
+	rootfs := "sb-1-rootfs-gen0"
+	mem := "tpl-snap-2-memory"
+	hybridTestImages(t, rootfs, 8192, store.localDir, store.sharedDir)
+	hybridTestImages(t, mem, 8192, store.localDir, store.sharedDir)
+
+	var mu sync.Mutex
+	var opened []string
+	var openPins int
+	failDetach := true
+
+	origRun := store.run
+	store.run = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+		sub := hybridTestArgs(args)
+		if len(sub) > 0 && sub[0] == "detach" && failDetach {
+			return nil, errors.New("device busy")
+		}
+		return origRun(ctx, bin, args...)
+	}
+	store.openPin = func(path string) (io.Closer, error) {
+		mu.Lock()
+		opened = append(opened, path)
+		openPins++
+		mu.Unlock()
+		return &fakePinCloser{
+			onClose: func() {
+				mu.Lock()
+				openPins--
+				mu.Unlock()
+			},
+		}, nil
+	}
+
+	if _, err := store.ResolveDevPath(context.Background(), rootfs, cowKindSnapshot); err != nil {
+		t.Fatalf("resolve rootfs: %v", err)
+	}
+	mu.Lock()
+	if len(opened) != 0 {
+		t.Fatalf("rootfs must not be pinned, opened=%v", opened)
+	}
+	mu.Unlock()
+
+	if _, err := store.ResolveSnapshotMemory(context.Background(), mem, cowKindSnapshot); err != nil {
+		t.Fatalf("resolve memory: %v", err)
+	}
+	// Failed detach unpins first; the next resolve must lazily re-pin it.
+	if err := store.DeactivateByKind(context.Background(), mem, cowKindSnapshot); err == nil {
+		t.Fatal("expected detach failure")
+	}
+	mu.Lock()
+	if openPins != 0 {
+		t.Fatalf("pin must be closed before failed detach, openPins=%d", openPins)
+	}
+	mu.Unlock()
+
+	if _, err := store.ResolveSnapshotMemory(context.Background(), mem, cowKindSnapshot); err != nil {
+		t.Fatalf("re-resolve memory: %v", err)
+	}
+	mu.Lock()
+	if openPins != 1 || len(opened) != 2 {
+		t.Fatalf("expected re-pin after failed detach: openPins=%d opened=%v", openPins, opened)
+	}
+	mu.Unlock()
+
+	// Close must unpin before detaching and release all FDs.
+	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+		return hybridDeviceIdentity{
+			Name:   mem,
+			Socket: store.socketPath,
+		}, nil
+	}
+	failDetach = false
+	_ = store.Close(context.Background())
+	mu.Lock()
+	if openPins != 0 {
+		t.Fatalf("leaked pins after Close: openPins=%d", openPins)
+	}
+	mu.Unlock()
+}
+
+func TestHybridMemoryPinConcurrentResolvesDeduplicate(t *testing.T) {
+	store, _ := newFakeHybridStore(t)
+	mem := "tpl-snap-concurrent-memory"
+	hybridTestImages(t, mem, 8192, store.localDir, store.sharedDir)
+
+	var activePins atomic.Int32
+	store.openPin = func(path string) (io.Closer, error) {
+		activePins.Add(1)
+		return &fakePinCloser{
+			onClose: func() {
+				activePins.Add(-1)
+			},
+		}, nil
+	}
+
+	// Pre-populate ownership without a pin so concurrent fast-path readers race to pin.
+	dev, err := store.ResolveSnapshotMemory(context.Background(), mem, cowKindSnapshot)
+	if err != nil {
+		t.Fatalf("initial resolve: %v", err)
+	}
+	store.unpinDevice(mem)
+	if activePins.Load() != 0 {
+		t.Fatalf("activePins after unpin = %d, want 0", activePins.Load())
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got, err := store.ResolveSnapshotMemory(context.Background(), mem, cowKindSnapshot)
+			if err != nil || got != dev {
+				t.Errorf("concurrent resolve got (%q, %v), want (%q, nil)", got, err, dev)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if got := activePins.Load(); got != 1 {
+		t.Fatalf("activePins after %d concurrent resolves = %d, want 1", workers, got)
+	}
+
+	store.forgetDevice(mem)
+	if got := activePins.Load(); got != 0 {
+		t.Fatalf("activePins after forgetDevice = %d, want 0", got)
+	}
+}
+
+func TestHybridFlushDeviceLightFlushesWithoutDetachingOrUnpinning(t *testing.T) {
+	store, calls := newFakeHybridStore(t)
+	mem := "tpl-snap-flush-light-memory"
+	hybridTestImages(t, mem, 8192, store.localDir, store.sharedDir)
+	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+		return hybridDeviceIdentity{
+			Name:      mem,
+			Socket:    store.socketPath,
+			SizeBytes: 8192,
+		}, nil
+	}
+
+	var activePins atomic.Int32
+	store.openPin = func(path string) (io.Closer, error) {
+		activePins.Add(1)
+		return &fakePinCloser{
+			onClose: func() {
+				activePins.Add(-1)
+			},
+		}, nil
+	}
+
+	dev, err := store.ResolveDevPath(context.Background(), mem, cowKindSnapshot)
+	if err != nil {
+		t.Fatalf("ResolveDevPath: %v", err)
+	}
+	if activePins.Load() != 1 {
+		t.Fatalf("activePins after attach = %d, want 1", activePins.Load())
+	}
+
+	*calls = nil
+	if err := store.FlushDeviceLight(context.Background(), mem, cowKindSnapshot); err != nil {
+		t.Fatalf("FlushDeviceLight: %v", err)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "flush --light --device "+dev {
+		t.Fatalf("calls = %v, want [flush --light --device %s]", *calls, dev)
+	}
+	if !store.ownsDevice(mem) {
+		t.Fatalf("FlushDeviceLight must keep %s attached", mem)
+	}
+	if activePins.Load() != 1 {
+		t.Fatalf("activePins after FlushDeviceLight = %d, want 1", activePins.Load())
+	}
+
+	// Unattached object is a no-op without calling cubestorcli flush.
+	unattached := "tpl-snap-unattached-memory"
+	store.devMu.Lock()
+	if store.unattached == nil {
+		store.unattached = make(map[string]bool)
+	}
+	store.unattached[unattached] = true
+	store.devMu.Unlock()
+	*calls = nil
+	if err := store.FlushDeviceLight(context.Background(), unattached, cowKindSnapshot); err != nil {
+		t.Fatalf("FlushDeviceLight(unattached): %v", err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("unexpected calls for unattached object: %v", *calls)
 	}
 }

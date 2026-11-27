@@ -243,7 +243,7 @@ write_cubelet_jfs_config() {
 
 # write_cubelet_hybrid_config CONFIG_PATH LOCAL_DIR SHARED_DIR CLI_PATH SOCKET_PATH [0|1] [CONFIG_FILE]
 # Keep [cow.hybrid] aligned with the installed layout and the one-click switch.
-# scripts/cube-hybrid/mount.sh flips this too, but a package upgrade replaces
+# scripts/systemd/cube-hybrid-mount.sh configures hybrid too, but a package upgrade replaces
 # config.toml wholesale, so every Cubelet start must re-apply the desired state
 # from .one-click.env exactly like cow.jfs does. An empty SHARED_DIR is left
 # empty on purpose: Cubelet then resolves <data_path>/hybrid/remote itself.

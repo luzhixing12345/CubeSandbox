@@ -373,6 +373,28 @@ func DeactivateObjectFor(ctx context.Context, backend, name, kind string) error 
 	return store.DeactivateByKind(ctx, name, kind)
 }
 
+// cacheFlusher is implemented by backends (such as Hybrid) that keep captured
+// snapshot memory devices attached for warm local reuse and only need to push
+// dirty block-device pages down to the storage daemon without fsync or detach.
+type cacheFlusher interface {
+	FlushDeviceLight(ctx context.Context, name, kind string) error
+}
+
+// FlushObjectCacheFor writes back dirty kernel block-device pages for name on
+// backend without issuing an fsync/NBD_CMD_FLUSH or detaching the device.
+// Backends that do not implement cacheFlusher return nil.
+func FlushObjectCacheFor(ctx context.Context, backend, name, kind string) error {
+	store, err := requireCowStoreFor(backend)
+	if err != nil {
+		return err
+	}
+	flusher, ok := store.(cacheFlusher)
+	if !ok || flusher == nil {
+		return nil
+	}
+	return flusher.FlushDeviceLight(ctx, name, kind)
+}
+
 // templatePublisher is implemented by backends that keep a local overlay over a
 // shared store and therefore must explicitly publish a template's memory image.
 // Backends without that layering do not implement it, and publishing is a no-op.
