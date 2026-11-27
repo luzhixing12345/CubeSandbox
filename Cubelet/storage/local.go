@@ -73,6 +73,7 @@ type local struct {
 	s3CowEngine          *cubecow.Engine
 	cowManager           cowVolumeManager // XFS / xfscow Store (reflink handle)
 	s3CowManager         cowVolumeManager // S3 Store (s3 cubecow handle)
+	hybridManager        cowVolumeManager // cubestor/nbdkit local-XFS overlay Store
 	s3InitCancel         context.CancelFunc
 	s3DeprecationOnce    sync.Once
 	jfsInitMu            sync.Mutex // serializes jfs handle initialization and close
@@ -201,8 +202,7 @@ func (l *local) resetCowNodeStorage() error {
 	// JFS is a cluster-wide namespace. A node reset must never call
 	// reset_node_storage on that handle because it would erase objects owned
 	// by every other node. Normal object lifecycle cleanup is driven by Cube.
-	l.Close()
-	return nil
+	return l.Close()
 }
 
 func (l *local) cleanupCowStateOnDisk() error {
@@ -279,13 +279,11 @@ func (l *local) refreshCowPaths(info *StorageInfo) error {
 		return nil
 	}
 	backend := storageBackendFromInfo(info)
-	if IsS3Backend(backend) {
-		// On S3 a recorded device path is worse than none: s3lvol hands out a
-		// different /dev/nvmeXn1 on every activate, so a stale one points at
-		// another object's disk. Resolving it here is not an option either —
-		// that would activate every volume this node ever recorded, live or
-		// dead, outside any request. Drop it and let the request that needs a
-		// device resolve it (ResolveDevPath always activates on S3).
+	if IsS3Backend(backend) || backend == cow.BackendHybrid {
+		// Dynamically attached backends hand out transient device paths. A
+		// stale /dev/nvmeXn1 or /dev/nbdN can later belong to another object,
+		// and resolving every recorded object here would exhaust devices.
+		// Drop paths and let the live request resolve only what it needs.
 		for _, volume := range info.Volumes {
 			if volume != nil && strings.TrimSpace(volume.VolumeName) != "" {
 				volume.FilePath = ""
@@ -499,6 +497,13 @@ func (l *local) loopUpdateStatus(context context.Context) {
 
 func (l *local) Close() error {
 	l.stopS3CowInitLoop()
+	var closeErr error
+	if hybrid, ok := l.hybridManager.(*HybridStore); ok && hybrid != nil {
+		if err := hybrid.Close(context.Background()); err != nil {
+			closeErr = errors.Join(closeErr, err)
+		}
+	}
+	l.hybridManager = nil
 	if l.cowEngine != nil {
 		l.cowEngine.Close()
 		l.cowEngine = nil
@@ -506,7 +511,7 @@ func (l *local) Close() error {
 	l.clearS3Cow()
 	l.closeJFSCow()
 	l.cowManager = nil
-	return nil
+	return closeErr
 }
 
 func (l *local) initHostInfo() error {
@@ -782,6 +787,13 @@ func (l *local) Init(ctx context.Context, opts *workflow.InitInfo) error {
 		}
 		if err := l.ensureCowManager(); err != nil {
 			return err
+		}
+		if l.config.Cow.Hybrid.Enable {
+			hybrid, err := newHybridStore(l.config)
+			if err != nil {
+				return fmt.Errorf("reinitialize hybrid storage: %w", err)
+			}
+			l.hybridManager = hybrid
 		}
 		l.startS3CowInitLoop(ctx)
 	} else {
@@ -1071,9 +1083,10 @@ func (l *local) prefetchRestoreMemoryVolURL(ctx context.Context, opts *workflow.
 	backend := createContextStorageBackend(opts)
 	// Cross-node imports a sandbox-private memory volume. XFS template
 	// start / pause resume / FromSnap mmap the original snapshot file
-	// MAP_PRIVATE. Master's Resume CleanupTemplate is a no-op while the
+	// MAP_PRIVATE. Hybrid also reuses the immutable pause memory export.
+	// Master's Resume CleanupTemplate is a no-op while the
 	// live sandbox still holds that pause id; next Pause or Destroy
-	// unlinks the package (CH keeps the fd open). Same-node S3 pause
+	// removes the package after the old VM exits. Same-node S3 pause
 	// resume still clones onto sb-<id>-memory so deactivate of the
 	// package NVMe cannot yank the live disk; the package catalog is
 	// still kept for Snapshot last-restore, like XFS.
@@ -1143,20 +1156,36 @@ func (l *local) prefetchRestoreMemoryVolURL(ctx context.Context, opts *workflow.
 	if err != nil {
 		return "", "", err
 	}
-	devPath, err := store.ResolveDevPath(ctx, volumeName, normalizedKind)
+	var devPath string
+	// A runtime snapshot may still be publishing. Hybrid seals its completed
+	// memory before sharing it, allowing background upload during restore reads.
+	if resolver, ok := store.(snapshotMemoryResolver); ok &&
+		strings.TrimSpace(annotations[constants.MasterAnnotationRuntimeSnapshotID]) != "" {
+		devPath, err = resolver.ResolveSnapshotMemory(ctx, volumeName, normalizedKind)
+	} else {
+		devPath, err = store.ResolveDevPath(ctx, volumeName, normalizedKind)
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("resolve snapshot memory volume %s: %w", volumeName, err)
 	}
 	return cowFileURLFromPath(devPath), "", nil
 }
 
+// snapshotMemoryResolver prepares an immutable runtime snapshot before its
+// memory is mapped by a restore. Capture paths must continue using ResolveDevPath.
+type snapshotMemoryResolver interface {
+	ResolveSnapshotMemory(context.Context, string, string) (string, error)
+}
+
 // pauseResumeClonesLiveMemory is true when same-node pause resume must
 // copy package memory onto a sandbox-private volume before Create
 // returns. XFS and jfs are false: the original snapshot file is the restore
-// image. S3 is true because the live disk is an NVMe lvol.
+// image. Hybrid also shares the immutable package export, whose live restore
+// binding keeps it attached until the next Pause or Destroy. Only S3 clones
+// because its live disk is an NVMe lvol.
 func pauseResumeClonesLiveMemory(backend string) bool {
 	normalized, err := cow.NormalizeBackend(backend)
-	return err == nil && !cow.IsReflinkBackend(normalized)
+	return err == nil && normalized == cow.BackendS3
 }
 
 // pauseResumeMemoryOwnerID is the sandbox that must own a private copy of the
@@ -1412,6 +1441,14 @@ func (l *local) storeForBackend(backend string) (cow.Store, error) {
 			return nil, ErrJFSNotConfigured
 		}
 		return nil, ErrJFSNotReady
+	case cow.BackendHybrid:
+		if l.hybridManager != nil {
+			return l.hybridManager, nil
+		}
+		if l.config == nil || !l.config.Cow.Hybrid.Enable {
+			return nil, ErrHybridNotConfigured
+		}
+		return nil, ErrHybridNotReady
 	default:
 		if l.cowManager != nil {
 			return l.cowManager, nil
@@ -1429,6 +1466,14 @@ func (l *local) storeForBackend(backend string) (cow.Store, error) {
 			return nil, ErrS3NotReady
 		}
 		return l.s3CowManager, nil
+	case cow.BackendHybrid:
+		if l.hybridManager == nil {
+			if l.config == nil || !l.config.Cow.Hybrid.Enable {
+				return nil, ErrHybridNotConfigured
+			}
+			return nil, ErrHybridNotReady
+		}
+		return l.hybridManager, nil
 	default:
 		if l.cowManager == nil {
 			return nil, fmt.Errorf("xfs cow store is not initialized")

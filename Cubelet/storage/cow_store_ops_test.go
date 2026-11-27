@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -425,4 +426,31 @@ func TestReleaseRollbackReplacedVolumesSkipsNilRootfs(t *testing.T) {
 	require.NoError(t, ReleaseRollbackReplacedVolumes(context.Background(), cow.BackendS3, "sb-1", nil))
 	require.Empty(t, engine.deletedVolumes)
 	require.Empty(t, engine.deactivatedVolumes)
+}
+
+func TestCommitRootfsForVsCommitPauseRootfsForHybridFollow(t *testing.T) {
+	hybridStore, calls := newFakeHybridStore(t)
+	hybridTestImages(t, "sb-1-rootfs-gen0", 8192, hybridStore.localDir, hybridStore.sharedDir)
+
+	prev := localStorage
+	t.Cleanup(func() { localStorage = prev })
+	localStorage = &local{
+		config: &Config{
+			StorageBackend: StorageBackendCow,
+			Cow:            CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}},
+		},
+		hybridManager: hybridStore,
+	}
+
+	src := &CowSnapshotObject{Name: "sb-1-rootfs-gen0", Kind: cow.KindSnapshot}
+	_, err := CommitRootfsFor(context.Background(), cow.BackendHybrid, src, "snap-live")
+	require.NoError(t, err)
+
+	_, err = CommitPauseRootfsFor(context.Background(), cow.BackendHybrid, src, "snap-pause")
+	require.NoError(t, err)
+
+	joined := strings.Join(*calls, "\n")
+	require.Contains(t, joined, "clone sb-1-rootfs-gen0 tpl-snap-live-rootfs")
+	require.NotContains(t, joined, "clone --follow true sb-1-rootfs-gen0 tpl-snap-live-rootfs")
+	require.Contains(t, joined, "clone --follow true sb-1-rootfs-gen0 tpl-snap-pause-rootfs")
 }

@@ -450,6 +450,7 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 		"sandbox_id":  sandboxID,
 		"node_id":     nodeID,
 	})
+	// executeSnapshotCreateJob already durably claimed RUNNING/10.
 	// A failed stage must stay open while its cleanup child runs; a panic ends both Error.
 	var captureSpan, registerSpan trace.Span
 	var captureErr, registerErr error
@@ -471,11 +472,6 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 			attribute.String(telemetry.AttrNodeID, nodeID),
 			attribute.String(telemetry.AttrNodeIP, nodeIP),
 		))
-	_ = updateTemplateImageJob(captureCtx, jobID, map[string]any{
-		"status":   JobStatusRunning,
-		"phase":    JobPhaseSnapshotting,
-		"progress": 10,
-	})
 
 	commitBackend := storageBackendFromCreate(createReq)
 	// The snapshot record is written in the same transaction as this job, so a
@@ -576,16 +572,7 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 		"phase":    JobPhaseRegistering,
 		"progress": 85,
 	})
-	if err := UpsertReplica(registerCtx, snapshotID, createReq.InstanceType, replica); err != nil {
-		registerErr = err
-		return failSnapshotCreateJob(registerCtx, jobID, snapshotID, nodeIP, snapshotPath, commitRsp, err, commitBackend)
-	}
-	setTemplateLocalityCache(snapshotID, []ReplicaStatus{replica})
-	registerTemplateReplicaForSnapshot(snapshotID, nodeID, 1)
 
-	if cacheErr := setTemplateRequestCache(snapshotID, storedReq); cacheErr != nil {
-		logger.Warnf("set snapshot request cache failed: %v", cacheErr)
-	}
 	snapUpdates := map[string]any{
 		"status":                        StatusReady,
 		"last_error":                    "",
@@ -604,9 +591,11 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 	exportUUIDs := ""
 	if constants.IsRemoteTrackedBackend(commitBackend) {
 		raw := strings.TrimSpace(commitRsp.GetRemoteUuids())
-		if constants.IsJFSBackend(commitBackend) {
+		if constants.IsJFSBackend(commitBackend) || constants.IsHybridBackend(commitBackend) {
 			// JFS readiness tracks writeback drain, not a set of paths that
 			// another node must import. The shared namespace needs no UUIDs.
+			// Hybrid merges its local overlay into the same shared namespace in
+			// the background, so it settles the same way.
 			snapUpdates["export_uuids"] = ""
 			snapUpdates["remote_status"] = constants.RemoteStatusInProgress
 		} else if raw != "" {
@@ -620,20 +609,21 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 			snapUpdates["remote_status"] = constants.RemoteStatusFailed
 		}
 	}
-	if err := updateSnapshotFields(registerCtx, snapshotID, snapUpdates); err != nil {
-		registerErr = err
-		return failSnapshotCreateJob(registerCtx, jobID, snapshotID, nodeIP, snapshotPath, commitRsp, err, commitBackend)
-	}
-	if snapUpdates["remote_status"] == constants.RemoteStatusInProgress {
-		remotestatus.WatchSnapshot(ctx, snapshotID, nodeID, nodeIP, commitBackend, exportUUIDs, mode)
-	}
-	// Commit yields a single authoritative envd version; persist it (best-effort)
-	// to the snapshot definition annotation so created sandboxes inherit it.
+	// Persist the version in the same completion transaction as READY rather
+	// than a second read-modify-write transaction after exposing the snapshot.
 	if envdVersion := sanitizeEnvdVersion(commitRsp.GetEnvdVersion()); envdVersion != "" {
-		if err := persistTemplateEnvdVersion(registerCtx, snapshotID, envdVersion); err != nil {
-			logger.Warnf("persist snapshot envd version fail, snapshot=%s err=%v", snapshotID, err)
+		if storedReq.Annotations == nil {
+			storedReq.Annotations = make(map[string]string)
 		}
+		storedReq.Annotations[constants.CubeAnnotationComponentEnvdVersion] = envdVersion
+		payload, marshalErr := json.Marshal(storedReq)
+		if marshalErr != nil {
+			registerErr = marshalErr
+			return failSnapshotCreateJob(registerCtx, jobID, snapshotID, nodeIP, snapshotPath, commitRsp, marshalErr, commitBackend)
+		}
+		snapUpdates["request_json"] = string(payload)
 	}
+
 	resultPayload, _ := json.Marshal(map[string]any{
 		"snapshot_path":     snapshotPath,
 		"rootfs_vol":        commitRsp.GetRootfsVol(),
@@ -649,8 +639,11 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 		"origin_node_id":    nodeID,
 		"display_name":      "",
 	})
-	if err := updateTemplateImageJob(registerCtx, jobID, map[string]any{
+	if err := completeSnapshotCreate(registerCtx, snapshotID, createReq.InstanceType, replica, snapUpdates, jobID, map[string]any{
 		"status":          JobStatusReady,
+		"node_id":         nodeID,
+		"node_ip":         nodeIP,
+		"snapshot_path":   snapshotPath,
 		"phase":           JobPhaseRegistering,
 		"progress":        100,
 		"template_status": StatusReady,
@@ -658,12 +651,38 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 		"error_message":   "",
 	}); err != nil {
 		registerErr = err
-		return err
+		return failSnapshotCreateJob(registerCtx, jobID, snapshotID, nodeIP, snapshotPath, commitRsp, err, commitBackend)
+	}
+	// Publish caches and start readiness polling only after all database state
+	// commits atomically. A failure must never expose a ready replica.
+	setTemplateLocalityCache(snapshotID, []ReplicaStatus{replica})
+	registerTemplateReplicaForSnapshot(snapshotID, nodeID, 1)
+	templateDefinitionCache.Delete(snapshotID)
+	if cacheErr := setTemplateRequestCache(snapshotID, storedReq); cacheErr != nil {
+		logger.Warnf("set snapshot request cache failed: %v", cacheErr)
+	}
+	if snapUpdates["remote_status"] == constants.RemoteStatusInProgress {
+		remotestatus.WatchSnapshot(ctx, snapshotID, nodeIP, commitBackend, exportUUIDs, mode)
 	}
 	success = true
 	publishCheckpoint(ctx)
 	logger.Infof("snapshot create finished successfully")
 	return nil
+}
+
+// completeSnapshotCreate is the single durable completion boundary. A crash
+// before it leaves RUNNING/CREATING for the existing reconciler; a crash after
+// it leaves the replica, snapshot and job consistently READY.
+func completeSnapshotCreate(ctx context.Context, snapshotID, instanceType string, replica ReplicaStatus, snapshotUpdates map[string]any, jobID string, jobUpdates map[string]any) error {
+	return store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := upsertReplicaTx(tx, snapshotID, instanceType, replica); err != nil {
+			return err
+		}
+		if err := updateSnapshotFieldsTx(tx, snapshotID, snapshotUpdates); err != nil {
+			return err
+		}
+		return updateTemplateImageJobTx(tx, jobID, jobUpdates)
+	})
 }
 
 func RollbackSandboxToSnapshot(ctx context.Context, requestID, sandboxID, snapshotID, instanceType, backend string) (info *sandboxtypes.TemplateImageJobInfo, err error) {
@@ -974,6 +993,40 @@ func runSnapshotRollbackJob(ctx context.Context, jobID, sandboxID, snapshotID, n
 // idempotent only while the row is still DELETED. DELETING still
 // conflicts as in-progress; after physical cleanup the row is gone and
 // DELETE returns not found.
+// ensureSnapshotRemoteSettled refuses to delete a package whose remote publish
+// has not finished yet.
+//
+// Only backends whose delete depends on the shared image are checked: XFS keeps
+// everything locally, and S3 delete removes its own uploaded objects without
+// coordinating with the uploader. For jfs/hybrid the shared image IS the
+// package, so deleting while a merge is still writing would either fail on the
+// local lock or leave a half-published image behind.
+func ensureSnapshotRemoteSettled(rec *models.SnapshotRecord, snapshotID string) error {
+	if rec == nil {
+		return nil
+	}
+	switch {
+	case constants.IsS3Backend(rec.Backend):
+		return nil
+	case !constants.IsRemoteTrackedBackend(rec.Backend):
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(rec.RemoteStatus)) {
+	case "", constants.RemoteStatusReady:
+		// Empty means the row predates remote tracking, or the backend never
+		// published remotely; both are safe to delete.
+		return nil
+	case constants.RemoteStatusFailed:
+		// A failed publish leaves nothing complete in the shared image, so the
+		// local artifacts are all that is left and deleting them is the only
+		// way to clean up.
+		return nil
+	default:
+		return fmt.Errorf("%w: snapshot %s is still publishing to the shared image (remote_status=%s)",
+			ErrTemplateAttemptInProgress, snapshotID, rec.RemoteStatus)
+	}
+}
+
 func DeleteSnapshot(ctx context.Context, requestID, snapshotID, instanceType string) (*sandboxtypes.TemplateImageJobInfo, error) {
 	if !isReady() {
 		return nil, ErrTemplateStoreNotInitialized
@@ -1018,6 +1071,16 @@ func DeleteSnapshot(ctx context.Context, requestID, snapshotID, instanceType str
 		}
 		if strings.EqualFold(rec.Status, StatusDeleting) {
 			return fmt.Errorf("%w: snapshot %s is already deleting", ErrTemplateAttemptInProgress, snapshotID)
+		}
+		// A shared-remote package (jfs, hybrid) is only deletable once every
+		// volume has reached the shared image. Hybrid publishes asynchronously:
+		// the snapshot RPC returns as soon as its data is durable locally, then a
+		// background merge copies the local overlay into the shared image. The
+		// merge needs an exclusive lock on each local overlay, so deleting
+		// mid-publish either fails with "in use" or, worse, removes a volume the
+		// publisher is halfway through copying.
+		if err := ensureSnapshotRemoteSettled(rec, snapshotID); err != nil {
+			return err
 		}
 		if _, err := getActiveSnapshotJobByResourceID(ctx, snapshotID); err == nil {
 			return fmt.Errorf("%w: snapshot %s already has an active snapshot operation", ErrTemplateAttemptInProgress, snapshotID)

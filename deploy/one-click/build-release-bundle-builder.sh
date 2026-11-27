@@ -410,6 +410,15 @@ track_shim() {
   install -m 0755 /workspace/CubeShim/target/release/cube-runtime "${PREBUILT_DIR}/cube-runtime"
 }
 
+track_cubestor() {
+  # Hybrid storage data plane. Only the two binaries are needed: cubestord
+  # serves NBD, cubestorcli provisions volumes and manages /dev/nbdN.
+  cd /workspace/Cubestor
+  cargo build --release --locked
+  install -m 0755 /workspace/Cubestor/target/release/cubestord "${PREBUILT_DIR}/cubestord"
+  install -m 0755 /workspace/Cubestor/target/release/cubestorcli "${PREBUILT_DIR}/cubestorcli"
+}
+
 track_s3lvol() {
   # CubeS3lvol: NVMe/TCP target over S3/COS, statically linked against
   # SPDK/DPDK/AWS CRT. setup_dep.sh reuses /opt/s3lvol-* from the builder when
@@ -459,6 +468,7 @@ echo "[one-click] building one-click components in parallel tracks" >&2
 queue_track s3lvol     track_s3lvol
 queue_track cube-api   track_cube_api
 queue_track shim       track_shim
+queue_track cubestor   track_cubestor
 queue_track agent      track_agent
 queue_track cube-init  track_cube_init
 queue_track cubelet    track_cubelet
@@ -508,6 +518,23 @@ done
 ensure_dir "${PREBUILT_DIR}/s3lvol"
 ensure_file "${PREBUILT_DIR}/s3lvol/bin/s3lvol_tgt"
 
+# Hybrid storage lives in this repository under Cubestor/. Package the binaries
+# produced by `cargo build --release` there; nothing outside the repo is needed.
+#
+# ROOT_DIR can be reached through a symlink (e.g. /root/CubeSandbox ->
+# /data/CubeSandbox), so resolve the physical path before deriving the crate.
+CUBE_SANDBOX_ROOT_PHYSICAL="$(cd -P "${ROOT_DIR}" && pwd -P)"
+CUBESTOR_REPO_DIR="${CUBESTOR_REPO_DIR:-${CUBE_SANDBOX_ROOT_PHYSICAL}/Cubestor}"
+CUBESTORD_BIN_SRC="${CUBESTORD_BIN_SRC:-${CUBESTOR_REPO_DIR}/target/release/cubestord}"
+CUBESTORCLI_BIN_SRC="${CUBESTORCLI_BIN_SRC:-${CUBESTOR_REPO_DIR}/target/release/cubestorcli}"
+for hybrid_src in \
+  "${CUBESTORD_BIN_SRC}" \
+  "${CUBESTORCLI_BIN_SRC}"; do
+  [[ -f "${hybrid_src}" ]] || die "required file not found: ${hybrid_src} (run 'cargo build --release' in ${CUBESTOR_REPO_DIR}, or point CUBESTORD_BIN_SRC / CUBESTORCLI_BIN_SRC at prebuilt artifacts)"
+done
+install -m 0755 "${CUBESTORD_BIN_SRC}" "${PREBUILT_DIR}/cubestord"
+install -m 0755 "${CUBESTORCLI_BIN_SRC}" "${PREBUILT_DIR}/cubestorcli"
+
 log "packaging one-click release bundle on host with prebuilt artifacts"
 ONE_CLICK_CUBEMASTER_BIN="${PREBUILT_DIR}/cubemaster" \
 ONE_CLICK_CUBEMASTERCLI_BIN="${PREBUILT_DIR}/cubemastercli" \
@@ -525,4 +552,6 @@ ONE_CLICK_CUBESHIM_BIN="${PREBUILT_DIR}/containerd-shim-cube-rs" \
 ONE_CLICK_CUBE_RUNTIME_BIN="${PREBUILT_DIR}/cube-runtime" \
 ONE_CLICK_VOLUME_S3_BIN="${PREBUILT_DIR}/cube-volume-s3" \
 ONE_CLICK_S3LVOL_DIR="${PREBUILT_DIR}/s3lvol" \
+ONE_CLICK_CUBESTORD_BIN="${PREBUILT_DIR}/cubestord" \
+ONE_CLICK_CUBESTORCLI_BIN="${PREBUILT_DIR}/cubestorcli" \
   "${SCRIPT_DIR}/build-release-bundle.sh" "$@"

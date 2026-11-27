@@ -1199,6 +1199,55 @@ test_mask_external_dep_services_remove_then_mask() {
   assert_contains "${path}" "systemctl daemon-reload"
 }
 
+test_hybrid_release_and_runtime_wiring() {
+  local builder="${ONE_CLICK_DIR}/build-release-bundle-builder.sh"
+  local bundle="${ONE_CLICK_DIR}/build-release-bundle.sh"
+  local install_sh="${ONE_CLICK_DIR}/install.sh"
+  local env_example="${ONE_CLICK_DIR}/env.example"
+  local cubelet_config="${ONE_CLICK_DIR}/scripts/common/cubelet_config.sh"
+  local cubelet_start="${ONE_CLICK_DIR}/scripts/systemd/cubelet-start.sh"
+
+  # cubestord and cubestorcli are built from the in-repo Cubestor crate.
+  assert_contains "${builder}" 'track_cubestor'
+  assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestord'
+  assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestorcli'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/hybrid/bin/cubestord"'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/hybrid/bin/cubestorcli"'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cube-hybrid"'
+  assert_contains "${install_sh}" 'install -m 0755 "${hybrid_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli'
+  assert_contains "${install_sh}" 'install -m 0755 "${hybrid_payload}/bin/cubestord" /usr/local/bin/cubestord'
+  # The documented workflow flips ONE_CLICK_ENABLE_HYBRID=1 *after* install, so
+  # the binaries must be staged whenever the payload exists, not only when the
+  # installer-time toggle is already on.
+  assert_contains "${install_sh}" 'if [[ -d "${hybrid_payload}" ]]; then'
+  assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_HYBRID=1 but the release bundle has no hybrid payload'
+  # The remote dir is bind-mounted onto itself, so findmnt -T returns the
+  # underlying XFS mount plus the JuiceFS entries: the readiness probe must
+  # match a line, not compare the whole output.
+  assert_contains "${install_sh}" 'CUBE_HYBRID_MOUNT_OPTS="${CUBE_HYBRID_MOUNT_OPTS:---writeback=false}"'
+  assert_contains "${env_example}" 'CUBE_HYBRID_MOUNT_OPTS=--writeback=false'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cube-hybrid-mount.sh" 'Hybrid requires JuiceFS writeback disabled'
+  local hybrid_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-hybrid.service"
+  assert_contains "${hybrid_unit}" 'grep -qx "fuse.juicefs"'
+  assert_not_contains "${hybrid_unit}" 'test "$(findmnt'
+  assert_contains "${ONE_CLICK_DIR}/scripts/one-click/uninstall.sh" '/usr/local/bin/cubestorcli'
+  assert_contains "${env_example}" 'CUBE_JFS_MOUNT_PATH=/data/cubelet/storage/jfs'
+  assert_contains "${env_example}" 'CUBE_HYBRID_LOCAL_DIR=/data/cubelet/storage/hybrid/local'
+  assert_contains "${env_example}" 'CUBE_HYBRID_REMOTE_DIR=/data/cubelet/storage/hybrid/remote'
+  # An upgrade replaces config.toml, so Cubelet's own start path must re-apply
+  # cow.hybrid from .one-click.env; otherwise a working Hybrid backend silently
+  # comes back disabled ("hybrid storage is not configured").
+  assert_contains "${cubelet_config}" 'write_cubelet_hybrid_config()'
+  assert_contains "${cubelet_start}" 'write_cubelet_hybrid_config'
+  assert_contains "${cubelet_start}" '${ONE_CLICK_ENABLE_HYBRID:-0}'
+  # The MinIO unit must create the artifact bucket: no blobstore call site
+  # enables create_bucket, so a missing bucket only surfaces after an ext4 build.
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 's3_bucket.py'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3_BUCKET'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3LVOL_BUCKET'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_OPS_S3_BUCKET'
+}
+
 test_render_template_replaces_empty_directory
 test_render_template_rejects_non_empty_directory
 test_unit_prepare_hooks_are_wired
@@ -1252,5 +1301,6 @@ test_webui_postcheck_skips_when_disabled
 test_cube_runtime_images_prefer_local_cache
 test_external_redis_sentinel_wiring
 test_mask_external_dep_services_remove_then_mask
+test_hybrid_release_and_runtime_wiring
 
 echo "runtime file safety tests OK"

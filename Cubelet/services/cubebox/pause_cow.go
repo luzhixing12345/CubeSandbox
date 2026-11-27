@@ -55,6 +55,7 @@ type pauseStageTimings struct {
 	RootfsCloneMS       float64 `json:"rootfs_clone_ms"`
 	SpecWriteMS         float64 `json:"spec_write_ms"`
 	RootfsSpecWallMS    float64 `json:"rootfs_spec_wall_ms"`
+	MemoryFreezeMS      float64 `json:"memory_freeze_ms"`
 	PackageFinalizeMS   float64 `json:"package_finalize_ms"`
 	DestroyLiveMS       float64 `json:"destroy_live_ms"`
 	CubeletTotalMS      float64 `json:"cubelet_total_ms"`
@@ -364,7 +365,7 @@ var (
 	pausePrepareMetadata   = snapshotWorkLayout.prepareWork
 	pauseReleaseMetadata   = snapshotWorkLayout.releaseMetadata
 	pauseCleanupObjects    = cleanupCowSnapshotObjectsOn
-	pauseCommitRootfs      = storage.CommitRootfsFor
+	pauseCommitRootfs      = storage.CommitPauseRootfsFor
 	pauseDeactivateObjects = deactivateCowSnapshotObjectsOn
 	pauseFinalizePackage   = storage.FinalizePublishedPackage
 	pauseDestroyLive       = (*service).destroyLiveAfterPause
@@ -713,6 +714,14 @@ func (s *service) updateWithPauseCow(
 		specErr = recordWritableLayer(layout.MetaWork, effectiveSandboxWritableLayer(sb))
 	}
 	stageTimings.SpecWriteMS = durationMS(time.Since(specWriteStarted))
+	// Match CommitSandbox: after the guest is frozen, rootfs cloning and
+	// draining/sealing the independent memory device can run together.
+	// Always join rootfs before handling errors so cleanup cannot race it.
+	memoryFreezeStarted := time.Now()
+	memoryDeactivateStarted, memoryDeactivateErr := storage.BeginSnapshotDeactivateFor(
+		workCtx, backend, memoryObject.Name, memoryObject.Kind,
+	)
+	stageTimings.MemoryFreezeMS = durationMS(time.Since(memoryFreezeStarted))
 	rootfsResult := <-rootfsReady
 	stageTimings.RootfsCloneMS = durationMS(rootfsResult.duration)
 	stageTimings.RootfsSpecWallMS = durationMS(time.Since(rootfsSpecStarted))
@@ -726,6 +735,9 @@ func (s *service) updateWithPauseCow(
 			fmt.Sprintf("failed to create pause rootfs snapshot: %v", err))
 	}
 
+	if memoryDeactivateErr != nil {
+		return failPause(errorcode.ErrorCode_Unknown, fmt.Sprintf("failed to freeze pause memory: %v", memoryDeactivateErr))
+	}
 	if specErr != nil {
 		return failPause(errorcode.ErrorCode_Unknown, fmt.Sprintf("failed to write pause sandbox_spec: %v", specErr))
 	}
@@ -734,7 +746,11 @@ func (s *service) updateWithPauseCow(
 	}
 	packageFinalizeStarted := time.Now()
 	// Do not write memory.dev — restore uses catalog vol name + ResolveDevPath.
-	if err := pauseDeactivateObjects(workCtx, stepLog, backend, memoryObject, rootfsObject); err != nil {
+	memoryToDeactivate := memoryObject
+	if memoryDeactivateStarted {
+		memoryToDeactivate = nil // already drained; unsupported backends use the fallback
+	}
+	if err := pauseDeactivateObjects(workCtx, stepLog, backend, memoryToDeactivate, rootfsObject); err != nil {
 		return failPause(errorcode.ErrorCode_Unknown, fmt.Sprintf("failed to deactivate pause snapshot objects: %v", err))
 	}
 	if err := layout.publish(); err != nil {
@@ -1086,7 +1102,7 @@ func firstPauseSnapshotID(candidates []string, allowCatalogMiss bool, backend st
 
 func lookupPauseCatalog(id, preferred string) (*storage.SnapshotCatalogEntry, string) {
 	seen := map[string]struct{}{}
-	for _, backend := range []string{preferred, cow.BackendS3, cow.BackendXFS, cow.BackendJFS} {
+	for _, backend := range []string{preferred, cow.BackendS3, cow.BackendXFS, cow.BackendJFS, cow.BackendHybrid} {
 		backend = strings.TrimSpace(backend)
 		if backend == "" {
 			continue
@@ -1187,5 +1203,59 @@ func buildPauseSnapshotCatalogEntry(
 		ComponentVersions: frozenVersions,
 		Kind:              storage.CatalogKindPauseSnapshot,
 		Backend:           backend,
+	}
+}
+
+var deactivateSnapshotMemoryForFn = storage.DeactivateObjectFor
+
+// bestEffortDetachSnapshotMemory detaches a hybrid snapshot's memory block
+// device on this node once no remaining live sandbox references snapID.
+// Base templates stay attached for reuse; runtime and pause snapshots are
+// detached without deleting their local/shared image files so NBD/NVMe slots
+// and cubestord FDs are released cleanly on Destroy, Rollback, and cross-node
+// Resume tombstone cleanup.
+func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, snapID, excludeSandboxID string) {
+	snapID = strings.TrimSpace(snapID)
+	if snapID == "" {
+		return
+	}
+	if !storage.IsHybridBackend(backend) {
+		if _, used := lookupPauseCatalog(snapID, backend); !storage.IsHybridBackend(used) {
+			return
+		}
+		backend = cow.BackendHybrid
+	}
+	for _, other := range s.listCubeboxes() {
+		if other == nil || other.ID == excludeSandboxID {
+			continue
+		}
+		if !sandboxLiveForPauseKeep(other) {
+			continue
+		}
+		if other.RestoreBaseID() == snapID || stampedPauseSnapshotID(other) == snapID {
+			return
+		}
+	}
+	var memVol, memKind string
+	if entry, err := getLocalSnapshotForFn(ctx, backend, snapID); err == nil && entry != nil {
+		if strings.EqualFold(strings.TrimSpace(entry.Kind), storage.CatalogKindTemplate) {
+			return
+		}
+		memVol = strings.TrimSpace(entry.MemoryVol)
+		memKind = strings.TrimSpace(entry.MemoryKind)
+	} else if strings.HasPrefix(snapID, "snap-") {
+		memVol = fmt.Sprintf("tpl-%s-memory", snapID)
+		memKind = storage.CowKindSnapshot
+	} else {
+		return
+	}
+	if memVol == "" {
+		return
+	}
+	if memKind == "" {
+		memKind = storage.CowKindSnapshot
+	}
+	if err := deactivateSnapshotMemoryForFn(ctx, backend, memVol, memKind); err != nil {
+		log.G(ctx).Warnf("detach hybrid snapshot memory %s (snap=%s) failed: %v", memVol, snapID, err)
 	}
 }
