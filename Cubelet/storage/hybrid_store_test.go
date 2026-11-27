@@ -349,7 +349,7 @@ func TestHybridGetSizeBytesUsesDeviceThenOverlayInfo(t *testing.T) {
 	*calls = nil
 	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
 		if device == "/dev/nbd7" {
-			return hybridDeviceIdentity{PID: "42", Start: "1", Socket: store.socketPath, Name: name, SizeBytes: 12288}, nil
+			return hybridDeviceIdentity{PID: "42", Socket: store.socketPath, Name: name, SizeBytes: 12288}, nil
 		}
 		return hybridDeviceIdentity{}, os.ErrNotExist
 	}
@@ -902,7 +902,7 @@ func TestHybridDeactivateDoesNotPublishInline(t *testing.T) {
 // captured/paused snapshots do not leak kernel NBD/NVMe slots and cubestord
 // FDs while keeping the local overlay warm for background `sync` and future
 // restores.
-func TestHybridBeginSnapshotDeactivateDetachesDevice(t *testing.T) {
+func TestHybridDeactivateByKindDetachesSnapshotDevice(t *testing.T) {
 	store, calls := newFakeHybridStore(t)
 	name := "tpl-snap-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
@@ -915,7 +915,7 @@ func TestHybridBeginSnapshotDeactivateDetachesDevice(t *testing.T) {
 		if !attached {
 			return hybridDeviceIdentity{}, os.ErrNotExist
 		}
-		return hybridDeviceIdentity{PID: "123", Start: "456", Socket: store.socketPath, Name: name}, nil
+		return hybridDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
 	}
 	store.rememberDevice(name, "/dev/nbd2")
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -936,7 +936,7 @@ func TestHybridBeginSnapshotDeactivateDetachesDevice(t *testing.T) {
 		}
 		return []byte("ok\n"), nil
 	}
-	if err := store.BeginSnapshotDeactivate(context.Background(), name, cowKindSnapshot); err != nil {
+	if err := store.DeactivateByKind(context.Background(), name, cowKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(*calls, "\n")
@@ -951,9 +951,9 @@ func TestHybridBeginSnapshotDeactivateDetachesDevice(t *testing.T) {
 	if store.ownsDevice(name) {
 		t.Fatal("finalization must forget the detached device")
 	}
-	// Repeating BeginSnapshotDeactivate on an already-detached export is a no-op.
+	// Repeating DeactivateByKind on an already-detached export is a no-op.
 	*calls = nil
-	if err := store.BeginSnapshotDeactivate(context.Background(), name, cowKindSnapshot); err != nil {
+	if err := store.DeactivateByKind(context.Background(), name, cowKindSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(strings.Join(*calls, "\n"), "detach") {
@@ -981,13 +981,13 @@ func TestHybridBeginSnapshotDeactivateDetachesDevice(t *testing.T) {
 	}
 }
 
-func TestHybridBeginSnapshotDeactivatePropagatesDetachErrorAndSkipsDetached(t *testing.T) {
+func TestHybridDeactivateByKindPropagatesDetachErrorAndSkipsDetached(t *testing.T) {
 	t.Parallel()
 	store, calls := newFakeHybridStore(t)
 	name := "tpl-snap-detach-err-memory"
 	hybridTestImages(t, name, 8192, store.localDir, store.sharedDir)
 	store.readDevice = func(string) (hybridDeviceIdentity, error) {
-		return hybridDeviceIdentity{PID: "123", Start: "456", Socket: store.socketPath, Name: name}, nil
+		return hybridDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
 	}
 	store.rememberDevice(name, "/dev/nbd5")
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -997,7 +997,7 @@ func TestHybridBeginSnapshotDeactivatePropagatesDetachErrorAndSkipsDetached(t *t
 		}
 		return []byte("ok\n"), nil
 	}
-	err := store.BeginSnapshotDeactivate(context.Background(), name, cowKindSnapshot)
+	err := store.DeactivateByKind(context.Background(), name, cowKindSnapshot)
 	if err == nil || !strings.Contains(err.Error(), "detach --device /dev/nbd5") {
 		t.Fatalf("expected detach error, got %v", err)
 	}
@@ -1009,7 +1009,7 @@ func TestHybridBeginSnapshotDeactivatePropagatesDetachErrorAndSkipsDetached(t *t
 		*calls = append(*calls, strings.Join(args, " "))
 		return nil, nil
 	}
-	if err := store.BeginSnapshotDeactivate(context.Background(), name, cowKindSnapshot); err != nil {
+	if err := store.DeactivateByKind(context.Background(), name, cowKindSnapshot); err != nil {
 		t.Fatalf("detached volume should be a no-op: %v", err)
 	}
 	if strings.Contains(strings.Join(*calls, "\n"), "detach") {
@@ -1026,7 +1026,6 @@ func TestHybridDeactivateDetachesUnownedDeviceWithMissingBackingFiles(t *testing
 	store.readDevice = func(string) (hybridDeviceIdentity, error) {
 		return hybridDeviceIdentity{
 			PID:    "123",
-			Start:  "456",
 			Socket: store.socketPath,
 			Name:   name,
 		}, nil
@@ -1377,7 +1376,7 @@ func TestHybridCloseDetachesOnlyOwnedDevices(t *testing.T) {
 	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Start: "1", Name: name, Socket: store.socketPath}, nil
+				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
 		return hybridDeviceIdentity{}, os.ErrNotExist
@@ -1408,7 +1407,7 @@ func TestHybridCloseContinuesAfterOneDetachFailure(t *testing.T) {
 	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Start: "1", Name: name, Socket: store.socketPath}, nil
+				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
 		return hybridDeviceIdentity{}, os.ErrNotExist
@@ -1448,7 +1447,7 @@ func TestLocalCloseClearsHybridManagerOnError(t *testing.T) {
 	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Start: "1", Name: name, Socket: store.socketPath}, nil
+				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
 		return hybridDeviceIdentity{}, os.ErrNotExist
@@ -1491,7 +1490,7 @@ func TestHybridMetricsContainCommonKeys(t *testing.T) {
 			t.Fatalf("missing metric %q: %v", key, metrics)
 		}
 	}
-	if metrics["used_bytes"] != 12 || metrics["volume_count"] != 2 {
+	if metrics["used_bytes"] != 4 || metrics["volume_count"] != 1 || metrics["local_objects"] != 1 {
 		t.Fatalf("unexpected metrics: %v", metrics)
 	}
 }
@@ -1910,5 +1909,77 @@ func TestHybridInfoNotFoundMapsToErrCowObjectMissing(t *testing.T) {
 	_, err := store.GetSizeBytes(context.Background(), "tpl-missing")
 	if !errors.Is(err, ErrCowObjectMissing) {
 		t.Fatalf("err = %v, want ErrCowObjectMissing", err)
+	}
+}
+
+func TestHybridCreateMapsSharedAlreadyExists(t *testing.T) {
+	t.Parallel()
+	store, _ := newFakeHybridStore(t)
+	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if hybridTestArgs(args)[0] == "create" {
+			return []byte("/shared/tpl-remote already exists\n"), errors.New("exit status 1")
+		}
+		return []byte("ok\n"), nil
+	}
+	_, err := store.create(context.Background(), "tpl-remote", 8192, cowKindVolume)
+	if !errors.Is(err, ErrCowObjectAlreadyExists) {
+		t.Fatalf("create error = %v, want ErrCowObjectAlreadyExists", err)
+	}
+}
+
+func TestHybridPublisherPrunesExpiredAndForgottenStates(t *testing.T) {
+	t.Parallel()
+	store, _ := newFakeHybridStore(t)
+	pub := &hybridPublisher{
+		store: store,
+		states: map[string]*hybridPublishState{
+			"expired": {
+				done:     make(chan struct{}),
+				finished: time.Now().Add(-hybridPublishStateTTL - time.Second),
+			},
+			"recent": {
+				done:     make(chan struct{}),
+				finished: time.Now(),
+			},
+			"active": {
+				done: make(chan struct{}),
+			},
+		},
+	}
+	close(pub.states["expired"].done)
+	close(pub.states["recent"].done)
+
+	// Starting a new publish evicts expired finished entries while keeping
+	// recent and active entries.
+	pub.start("fresh")
+	pub.mu.Lock()
+	st := pub.states["fresh"]
+	_, hasExpired := pub.states["expired"]
+	_, hasRecent := pub.states["recent"]
+	_, hasActive := pub.states["active"]
+	pub.mu.Unlock()
+	if st == nil {
+		t.Fatal("fresh publish state was not registered")
+	}
+	<-st.done
+	if hasExpired {
+		t.Fatal("expired finished publish state was not evicted")
+	}
+	if !hasRecent || !hasActive {
+		t.Fatalf("unexpected state retention: recent=%v active=%v", hasRecent, hasActive)
+	}
+
+	// forget removes finished entries immediately, while leaving active ones.
+	pub.forget("recent")
+	pub.forget("active")
+	pub.mu.Lock()
+	_, hasRecent = pub.states["recent"]
+	_, hasActive = pub.states["active"]
+	pub.mu.Unlock()
+	if hasRecent {
+		t.Fatal("forget did not remove finished publish state")
+	}
+	if !hasActive {
+		t.Fatal("forget removed an in-flight publish state")
 	}
 }

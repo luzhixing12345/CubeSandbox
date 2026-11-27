@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-func TestHybridCachedDeviceValidatesWorkerLifetime(t *testing.T) {
+func TestHybridCachedDeviceValidatesBindingIdentity(t *testing.T) {
 	s, calls := newFakeHybridStore(t)
-	id := hybridDeviceIdentity{PID: "20", Start: "100", Socket: s.socketPath, Name: "base"}
+	id := hybridDeviceIdentity{PID: "20", Socket: s.socketPath, Name: "base"}
 	s.readDevice = func(string) (hybridDeviceIdentity, error) { return id, nil }
 	s.rememberDevice("base", "/dev/nbd7")
 	if d, e := s.findDevice(context.Background(), "base"); e != nil || d != "/dev/nbd7" {
@@ -27,89 +27,13 @@ func TestHybridCachedDeviceValidatesWorkerLifetime(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("cached binding enumerated devices: %v", *calls)
 	}
-	// Reuse the same PID and device for another process lifetime. Must discover
-	// again even if it happens to use the same export name.
-	id.Start = "200"
+	// Daemon restart or slot reuse changes PID/identity. Must discover again.
+	id.PID = "21"
 	if d, e := s.findDevice(context.Background(), "base"); e != nil || d != "" {
 		t.Fatalf("stale binding returned: %s %v", d, e)
 	}
 	if len(*calls) != 1 || (*calls)[0] != "devices" {
 		t.Fatalf("missing rediscovery: %v", *calls)
-	}
-}
-
-// Cubelet starts NBD workers with `-c <config>` instead of `--unix`, so the
-// attachment's socket has to be recovered from the config file. Without this the
-// device identity is incomplete and every resolve re-attaches the same export.
-func TestHybridDeviceIdentityResolvesSocketFromConfig(t *testing.T) {
-	stat := "42 (worker) " + strings.Repeat("0 ", 19) + "1234 0"
-	config := `# generated
-[common]
-threads = 16
-
-[frontend]
-type = nbd
-socket = /run/cubestor.sock
-
-[backend]
-type = overlay
-shared-dir = /data/shared
-`
-	files := map[string]string{
-		"/sys/block/nbd7/size": "4096",
-		"/sys/block/nbd7/pid":  "42",
-		"/proc/42/stat":        stat,
-		"/proc/42/cmdline":     "/usr/local/bin/cubestorcli\x00-c\x00/etc/cubestor.conf\x00attach\x00--name\x00base\x00",
-		"/etc/cubestor.conf":   config,
-	}
-	read := func(p string) ([]byte, error) {
-		if v, ok := files[p]; ok {
-			return []byte(v), nil
-		}
-		return nil, os.ErrNotExist
-	}
-	id, err := readHybridDeviceIdentity(read, "/dev/nbd7")
-	if err != nil {
-		t.Fatalf("identity: %v", err)
-	}
-	if id.Name != "base" || id.Socket != "/run/cubestor.sock" {
-		t.Fatalf("id=%+v, want base at /run/cubestor.sock", id)
-	}
-}
-
-func TestHybridDeviceIdentityParsingAndReassignment(t *testing.T) {
-	stat := "42 (worker (with spaces)) " + strings.Repeat("0 ", 19) + "1234 0"
-	files := map[string]string{
-		"/sys/block/nbd7/size": "4096", "/sys/block/nbd7/pid": "42",
-		"/proc/42/stat":    stat,
-		"/proc/42/cmdline": "/usr/bin/cubestorcli\x00attach\x00--unix\x00/run/test.sock\x00--name\x00base\x00",
-	}
-	read := func(p string) ([]byte, error) {
-		if v, ok := files[p]; ok {
-			return []byte(v), nil
-		}
-		return nil, os.ErrNotExist
-	}
-	id, err := readHybridDeviceIdentity(read, "/dev/nbd7")
-	if err != nil || id.Start != "1234" || id.Name != "base" {
-		t.Fatalf("%+v %v", id, err)
-	}
-	n := 0
-	changing := func(p string) ([]byte, error) {
-		if p == "/sys/block/nbd7/pid" {
-			n++
-			if n == 2 {
-				return []byte("43"), nil
-			}
-		}
-		return read(p)
-	}
-	if _, err := readHybridDeviceIdentity(changing, "/dev/nbd7"); err == nil {
-		t.Fatal("accepted reassigned device")
-	}
-	files["/sys/block/nbd7/size"] = "0"
-	if _, err := readHybridDeviceIdentity(read, "/dev/nbd7"); err == nil {
-		t.Fatal("accepted disconnected device")
 	}
 }
 
@@ -323,7 +247,7 @@ func TestHybridRestoreAttachedMemorySkipsPrepareAndLock(t *testing.T) {
 	hybridTestImages(t, name, 8192, s.localDir, s.sharedDir)
 	s.readDevice = func(device string) (hybridDeviceIdentity, error) {
 		if device == "/dev/nbd2" {
-			return hybridDeviceIdentity{PID: "123", Start: "456", Socket: s.socketPath, Name: name}, nil
+			return hybridDeviceIdentity{PID: "123", Socket: s.socketPath, Name: name}, nil
 		}
 		return hybridDeviceIdentity{}, os.ErrNotExist
 	}
@@ -523,11 +447,9 @@ state absent
 }
 
 func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
-	stat := "99 (cubestord) " + strings.Repeat("0 ", 19) + "5678 0"
 	files := map[string]string{
-		"/sys/block/nbd3/size":  "8192\n",
+		"/sys/block/nbd3/size":   "8192\n",
 		"/run/cubestor/nbd/nbd3": "2|127.0.0.1:10809|tpl-demo-rootfs|cubestor|/data/local|99\n",
-		"/proc/99/stat":         stat,
 	}
 	read := func(p string) ([]byte, error) {
 		if v, ok := files[p]; ok {
@@ -539,8 +461,8 @@ func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("nbd generic-netlink identity: %v", err)
 	}
-	if id.Name != "tpl-demo-rootfs" || id.Socket != "127.0.0.1:10809" || id.PID != "99" || id.Start != "5678" || id.SizeBytes != 8192*512 {
-		t.Fatalf("id=%+v, want name=tpl-demo-rootfs socket=127.0.0.1:10809 pid=99 start=5678", id)
+	if id.Name != "tpl-demo-rootfs" || id.Socket != "127.0.0.1:10809" || id.PID != "99" || id.SizeBytes != 8192*512 {
+		t.Fatalf("id=%+v, want name=tpl-demo-rootfs socket=127.0.0.1:10809 pid=99", id)
 	}
 	// Version 1 with escaped delimiter in path.
 	files["/run/cubestor/nbd/nbd3"] = "1|/run/a\\|b.sock|vol1|cubestor|/data/local\n"
@@ -550,5 +472,10 @@ func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
 	}
 	if id.Name != "vol1" || id.Socket != "/run/a|b.sock" {
 		t.Fatalf("id=%+v, want vol1 at /run/a|b.sock", id)
+	}
+	// Disconnected device (size=0) must be rejected.
+	files["/sys/block/nbd3/size"] = "0\n"
+	if _, err := readHybridDeviceIdentity(read, "/dev/nbd3"); err == nil {
+		t.Fatal("accepted disconnected device")
 	}
 }

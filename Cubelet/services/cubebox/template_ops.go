@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/tencentcloud/CubeSandbox/Cubelet/pkg/constants"
 	"github.com/tencentcloud/CubeSandbox/Cubelet/pkg/log"
@@ -34,28 +33,6 @@ import (
 )
 
 func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxRequest) (*cubebox.CommitSandboxResponse, error) {
-	commitStart := time.Now()
-	var commitMark = commitStart
-	var stageLogger *log.CubeWrapperLogEntry
-	// Stage timing is opt-in: it exists to localize snapshot latency and would
-	// otherwise append one line per stage on every commit forever.
-	stageTraceFile := strings.TrimSpace(os.Getenv("CUBE_COMMIT_STAGE_TRACE"))
-	stage := func(name string) {
-		now := time.Now()
-		elapsed := now.Sub(commitMark).Milliseconds()
-		total := now.Sub(commitStart).Milliseconds()
-		commitMark = now
-		if stageTraceFile != "" {
-			if f, ferr := os.OpenFile(stageTraceFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); ferr == nil {
-				fmt.Fprintf(f, "%s commit=%s stage=%s stageMs=%d totalMs=%d\n",
-					now.Format("15:04:05.000"), req.GetSandboxID(), name, elapsed, total)
-				f.Close()
-			}
-		}
-		if stageLogger != nil && elapsed >= 500 {
-			stageLogger.Infof("commit stage %s took %dms (total %dms)", name, elapsed, total)
-		}
-	}
 	rsp := &cubebox.CommitSandboxResponse{
 		RequestID:  req.GetRequestID(),
 		SandboxID:  req.GetSandboxID(),
@@ -139,8 +116,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		return rsp, nil
 	}
 	stepLog = stepLog.WithFields(CubeLog.Fields{"backend": backend})
-	stageLogger = stepLog
-	stage("resolve-backend")
 	span.SetAttributes(attribute.String(telemetry.AttrBackend, backend))
 
 	startPhase(telemetry.SpanTemplateCommitLock, attribute.String(telemetry.AttrSandboxID, rsp.SandboxID))
@@ -309,7 +284,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		rsp.Ret.RetMsg = fmt.Sprintf("failed to create snapshot dir: %v", layoutErr)
 		return rsp, nil
 	}
-	stage("prepare-payload+layout")
 	// CommitSandbox snapshots a running sandbox whose memory artifact has
 	// just been prepared above. snapshotTypeForCmd carries the right type
 	// for the path we took: soft-dirty or incremental when reflink-cloning
@@ -401,7 +375,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 				captureCtx, cb, rsp.TemplateID, layout.MetaWork,
 				payload.MemoryDevPath(), snapshotTypeForCmd, sourceRootfs.DevPath, mode,
 			)
-			stage("shim-capture")
 			if captureErr == nil {
 				captureErr = recordSnapshotPackage(layout.MetaWork, effectiveSandboxWritableLayer(cb), capture)
 			}
@@ -436,14 +409,14 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 			}()
 
 			var deactivateErr error
-			if payload.memory != nil && payload.memory.Name != "" {
-				memoryDeactivateStarted, deactivateErr = storage.BeginSnapshotDeactivateFor(
+			if storage.IsHybridBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
+				memoryDeactivateStarted = true
+				deactivateErr = storage.DeactivateObjectFor(
 					frozenCtx, backend, payload.memory.Name, payload.memory.Kind,
 				)
 			}
 			rootfsResult := <-rootfsReady
 			rootfsObject, err = rootfsResult.object, rootfsResult.err
-			stage("commit-rootfs")
 			if err != nil || deactivateErr != nil {
 				return errors.Join(err, deactivateErr)
 			}
@@ -465,7 +438,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 				))
 			defer endCommitPhase(span, &err)
 			err = errors.Join(leaseErr, s.resumeSnapshotWithShim(resumeSpanCtx, cb, rsp.TemplateID))
-			stage("resume")
 			return err
 		})
 		// The declaration was wrong for this shim: it rejected the action before
@@ -553,7 +525,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		rsp.Ret.RetMsg = fmt.Sprintf("failed to deactivate snapshot objects: %v", err)
 		return rsp, nil
 	}
-	stage("deactivate")
 	if err := layout.publish(); err != nil {
 		cleanupArtifacts()
 		rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
@@ -616,7 +587,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		stepLog.Warnf("failed to persist snapshot catalog for %s: %v", rsp.TemplateID, catalogErr)
 		markPublishIncomplete()
 	}
-	stage("write-catalog")
 	// Post-publish packaging: no-op on XFS/JFS, seal on S3.
 	if err := finalizePublishedPackage(
 		publishPhaseCtx, stepLog, backend, rsp.TemplateID, snapshotPath, catalogErr == nil,
@@ -626,12 +596,10 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		rsp.Ret.RetMsg = err.Error()
 		return rsp, nil
 	}
-	stage("finalize-s3")
 	raw := uploadRemoteUUIDs(publishPhaseCtx, backend, rsp.TemplateID)
 	if raw != "" {
 		rsp.RemoteUuids = raw
 	}
-	stage("upload-uuids")
 	if s3ExportIncomplete(backend, raw) {
 		stepLog.Warnf("s3 package export produced no remote uuids for %s", rsp.TemplateID)
 		markPublishIncomplete()
@@ -649,7 +617,6 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		}
 	}
 	stepLog.Infof("CommitSandbox completed successfully: snapshotPath=%s", snapshotPath)
-	stage("persist-binding")
 	return rsp, nil
 }
 

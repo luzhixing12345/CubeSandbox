@@ -1230,6 +1230,12 @@ test_hybrid_release_and_runtime_wiring() {
   local hybrid_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-hybrid.service"
   assert_contains "${hybrid_unit}" 'grep -qx "fuse.juicefs"'
   assert_not_contains "${hybrid_unit}" 'test "$(findmnt'
+  # Systemd expands single-dollar ${var} in ExecStartPost before bash sees it;
+  # shell-local variables must be escaped as $${var} or readiness loops forever.
+  assert_contains "${hybrid_unit}" '$${ctl}'
+  assert_contains "${hybrid_unit}" '$${ready}'
+  assert_not_contains "${hybrid_unit}" '"${ctl}"'
+  assert_not_contains "${hybrid_unit}" '"${ready}"'
   assert_contains "${ONE_CLICK_DIR}/scripts/one-click/uninstall.sh" '/usr/local/bin/cubestorcli'
   assert_contains "${env_example}" 'CUBE_JFS_MOUNT_PATH=/data/cubelet/storage/jfs'
   assert_contains "${env_example}" 'CUBE_HYBRID_LOCAL_DIR=/data/cubelet/storage/hybrid/local'

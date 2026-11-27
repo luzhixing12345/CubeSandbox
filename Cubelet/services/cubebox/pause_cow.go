@@ -715,12 +715,19 @@ func (s *service) updateWithPauseCow(
 	}
 	stageTimings.SpecWriteMS = durationMS(time.Since(specWriteStarted))
 	// Match CommitSandbox: after the guest is frozen, rootfs cloning and
-	// draining/sealing the independent memory device can run together.
+	// detaching the independent hybrid memory device can run together.
 	// Always join rootfs before handling errors so cleanup cannot race it.
 	memoryFreezeStarted := time.Now()
-	memoryDeactivateStarted, memoryDeactivateErr := storage.BeginSnapshotDeactivateFor(
-		workCtx, backend, memoryObject.Name, memoryObject.Kind,
+	var (
+		memoryDeactivateStarted bool
+		memoryDeactivateErr     error
 	)
+	if storage.IsHybridBackend(backend) {
+		memoryDeactivateStarted = true
+		memoryDeactivateErr = storage.DeactivateObjectFor(
+			workCtx, backend, memoryObject.Name, memoryObject.Kind,
+		)
+	}
 	stageTimings.MemoryFreezeMS = durationMS(time.Since(memoryFreezeStarted))
 	rootfsResult := <-rootfsReady
 	stageTimings.RootfsCloneMS = durationMS(rootfsResult.duration)

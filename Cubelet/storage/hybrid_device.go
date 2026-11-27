@@ -20,12 +20,11 @@ const (
 	cubestorDefaultNvmeListen = "127.0.0.1:4420"
 )
 
-// The worker/controller identity, frontend endpoint and export name identify a
+// The daemon PID (when recorded), frontend endpoint and export name identify a
 // binding. A nonzero device size alone cannot distinguish a reused NBD or NVMe
 // slot pointing at a different object.
 type hybridDeviceIdentity struct {
 	PID       string
-	Start     string
 	Socket    string
 	Name      string
 	SizeBytes uint64
@@ -156,103 +155,21 @@ func readHybridDeviceIdentity(read func(string) ([]byte, error), device string) 
 	return readNBDDeviceIdentity(read, base, id)
 }
 
-func readNBDDeviceIdentity(read func(string) ([]byte, error), base string, id hybridDeviceIdentity) (hybridDeviceIdentity, error) {
-	// Current cubestorcli attaches NBD via generic netlink (no user-space
-	// worker process) and records the binding in /run/cubestor/nbd/<nbdN>.
-	if bound, ok, err := readNBDBindingRecord(read, base, id); ok {
-		return bound, err
-	}
-	sys := filepath.Join("/sys/block", base)
-	pid, err := read(filepath.Join(sys, "pid"))
-	if err != nil {
-		return id, err
-	}
-	id.PID = strings.TrimSpace(string(pid))
-	if n, err := strconv.ParseUint(id.PID, 10, 32); err != nil || n == 0 {
-		return id, fmt.Errorf("invalid NBD worker PID")
-	}
-	proc := filepath.Join("/proc", id.PID)
-	stat, err := read(filepath.Join(proc, "stat"))
-	if err != nil {
-		return id, err
-	}
-	// comm (field 2) can itself contain spaces and parentheses.
-	end := strings.LastIndexByte(string(stat), ')')
-	if end < 0 {
-		return id, fmt.Errorf("invalid worker stat")
-	}
-	fields := strings.Fields(string(stat[end+1:]))
-	if len(fields) < 20 {
-		return id, fmt.Errorf("short worker stat")
-	}
-	id.Start = fields[19] // field 22, starttime
-	cmd, err := read(filepath.Join(proc, "cmdline"))
-	if err != nil {
-		return id, err
-	}
-	args := strings.Split(strings.TrimRight(string(cmd), "\x00"), "\x00")
-	if len(args) == 0 || filepath.Base(args[0]) != "cubestorcli" {
-		return id, fmt.Errorf("unmanaged NBD worker")
-	}
-	// Cubelet drives cubestorcli through the shared config file, so the worker
-	// carries `-c <config>` instead of --unix/--listen. The frontend endpoint
-	// lives in that file.
-	configPath := ""
-	for i := 1; i < len(args); i++ {
-		switch args[i] {
-		case "-c", "--config":
-			if i+1 < len(args) {
-				i++
-				configPath = args[i]
-			}
-		case "--unix":
-			if i+1 < len(args) {
-				i++
-				id.Socket = filepath.Clean(args[i])
-			}
-		case "--listen":
-			if i+1 < len(args) {
-				i++
-				id.Socket = strings.TrimSpace(args[i])
-			}
-		case "--name":
-			if i+1 < len(args) {
-				i++
-				id.Name = args[i]
-			}
-		}
-	}
-	if id.Socket == "" && configPath != "" {
-		id.Socket = socketFromCubestorConfig(read, configPath)
-	}
-	again, err := read(filepath.Join(sys, "pid"))
-	if err != nil || strings.TrimSpace(string(again)) != id.PID || id.Socket == "" || id.Name == "" {
-		return id, fmt.Errorf("NBD worker identity changed or incomplete")
-	}
-	return id, nil
-}
-
-// readNBDBindingRecord reads /run/cubestor/nbd/<nbdN> written by cubestorcli's
+// readNBDDeviceIdentity reads /run/cubestor/nbd/<nbdN> written by cubestorcli's
 // generic-netlink NBD attach:
 //
 //	v1: 1|<endpoint>|<export>|<plugin>|<local_dir>
 //	v2: 2|<endpoint>|<export>|<plugin>|<local_dir>|<daemon_pid>
-//
-// Returns (id, true, err) when the binding file exists, or (zero, false, nil)
-// when absent so callers can fall back to legacy worker PID probing.
-func readNBDBindingRecord(read func(string) ([]byte, error), base string, id hybridDeviceIdentity) (hybridDeviceIdentity, bool, error) {
+func readNBDDeviceIdentity(read func(string) ([]byte, error), base string, id hybridDeviceIdentity) (hybridDeviceIdentity, error) {
 	bindPath := filepath.Join(cubestorNbdBindDir, base)
 	raw, err := read(bindPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return id, false, nil
-		}
-		return id, true, err
+		return id, err
 	}
 	line := strings.TrimRight(string(raw), "\r\n")
 	fields, ok := splitCubestorBindingFields(line)
 	if !ok {
-		return id, true, fmt.Errorf("malformed NBD binding record %s", bindPath)
+		return id, fmt.Errorf("malformed NBD binding record %s", bindPath)
 	}
 	var endpoint, exportName, daemonPID string
 	switch {
@@ -261,31 +178,18 @@ func readNBDBindingRecord(read func(string) ([]byte, error), base string, id hyb
 	case len(fields) == 6 && fields[0] == "2":
 		endpoint, exportName, daemonPID = fields[1], fields[2], fields[5]
 	default:
-		return id, true, fmt.Errorf("unsupported NBD binding record %s", bindPath)
+		return id, fmt.Errorf("unsupported NBD binding record %s", bindPath)
 	}
 	if strings.HasPrefix(endpoint, "/") {
 		endpoint = filepath.Clean(endpoint)
 	}
 	if endpoint == "" || exportName == "" {
-		return id, true, fmt.Errorf("incomplete NBD binding record %s", bindPath)
+		return id, fmt.Errorf("incomplete NBD binding record %s", bindPath)
 	}
 	id.Socket = endpoint
 	id.Name = exportName
 	id.PID = daemonPID
-	if daemonPID != "" && daemonPID != "0" {
-		if stat, statErr := read(filepath.Join("/proc", daemonPID, "stat")); statErr == nil {
-			if end := strings.LastIndexByte(string(stat), ')'); end >= 0 {
-				if statFields := strings.Fields(string(stat[end+1:])); len(statFields) >= 20 {
-					id.Start = statFields[19]
-				}
-			}
-		}
-	}
-	again, err := read(bindPath)
-	if err != nil || strings.TrimRight(string(again), "\r\n") != line {
-		return id, true, fmt.Errorf("NBD binding record %s changed", bindPath)
-	}
-	return id, true, nil
+	return id, nil
 }
 
 func splitCubestorBindingFields(text string) ([]string, bool) {
@@ -332,11 +236,6 @@ func readNVMeDeviceIdentity(read func(string) ([]byte, error), ctrl string, id h
 		return id, fmt.Errorf("incomplete NVMe controller address %q", strings.TrimSpace(string(rawAddr)))
 	}
 	id.Socket = endpoint
-
-	againNQN, err := read(filepath.Join(sys, "subsysnqn"))
-	if err != nil || strings.TrimSpace(string(againNQN)) != nqn {
-		return id, fmt.Errorf("NVMe controller identity changed")
-	}
 	return id, nil
 }
 
@@ -407,17 +306,6 @@ func parseCubestorConfig(read func(string) ([]byte, error), path string) (cubest
 		}
 	}
 	return cfg, nil
-}
-
-// socketFromCubestorConfig reads the configured frontend endpoint out of a
-// cubestor.conf (Unix socket path for local NBD, or host:port for NBD TCP /
-// NVMe/TCP).
-func socketFromCubestorConfig(read func(string) ([]byte, error), path string) string {
-	cfg, err := parseCubestorConfig(read, path)
-	if err != nil {
-		return ""
-	}
-	return cfg.frontendEndpoint()
 }
 
 func (s *HybridStore) detachDevice(ctx context.Context, name, device string) ([]byte, error) {

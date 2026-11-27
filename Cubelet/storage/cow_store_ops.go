@@ -253,28 +253,6 @@ type publishingStore interface {
 	CommitSnapshotRootfs(ctx context.Context, sourceName, snapshotID string, follow bool) (*cowVolume, error)
 }
 
-// snapshotAsyncDeactivator makes snapshot data durable before returning, then
-// releases its host device in the background. Implementations must fence later
-// attach, delete, and publish operations until that release has completed.
-type snapshotAsyncDeactivator interface {
-	BeginSnapshotDeactivate(ctx context.Context, name, kind string) error
-}
-
-// BeginSnapshotDeactivateFor starts the optimized snapshot-only deactivate
-// path when backend supports it. handled=false means callers must use the
-// ordinary synchronous DeactivateObjectFor path.
-func BeginSnapshotDeactivateFor(ctx context.Context, backend, name, kind string) (handled bool, err error) {
-	store, err := requireCowStoreFor(backend)
-	if err != nil {
-		return false, err
-	}
-	async, ok := store.(snapshotAsyncDeactivator)
-	if !ok || async == nil {
-		return false, nil
-	}
-	return true, async.BeginSnapshotDeactivate(ctx, name, kind)
-}
-
 // CommitRootfsFor is [CommitRootfs] on the Store selected by backend (request `type`).
 // Use this for live-sandbox snapshots where the source rootfs will continue
 // accepting writes after commit.

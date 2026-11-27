@@ -18,9 +18,9 @@ const (
 	// volume every node mounts. Another node restores a package straight
 	// from the origin's tree once JuiceFS has uploaded its blocks.
 	SnapshotBackendJFS = "jfs"
-	// SnapshotBackendHybrid exposes a local-XFS overlay over a shared baseline
-	// through cubestor/nbdkit. The first implementation is node-local and does
-	// not advertise cross-node readiness.
+	// SnapshotBackendHybrid exposes a local-XFS overlay over a shared JuiceFS
+	// baseline through cubestord (NBD or NVMe/TCP), publishing asynchronously
+	// for cross-node restore and pause/resume.
 	SnapshotBackendHybrid = "hybrid"
 
 	// RemoteStatus* are remote publish states on snapshot / pause-snapshot

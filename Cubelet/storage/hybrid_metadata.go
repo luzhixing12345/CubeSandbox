@@ -32,6 +32,12 @@ func pathWithin(root, path string) bool {
 }
 
 func hybridCatalogPresent(entry *SnapshotCatalogEntry) bool {
+	// Only stat local package catalogs so an external local-cache eviction
+	// falls back to the shared catalog; shared catalog cache hits must not
+	// pay a JuiceFS FUSE stat on every lookup.
+	if !pathWithin(HybridLocalStorageRoot(), entry.MetaDir) {
+		return true
+	}
 	_, err := os.Stat(filepath.Join(entry.MetaDir, snapshotCatalogFileName))
 	return err == nil
 }
@@ -242,111 +248,12 @@ func RemoveHybridSnapshotMetadata(id string) error {
 	for _, root := range catalogKindRoots(cow.BackendHybrid) {
 		dir := filepath.Join(root, id)
 		if err := os.RemoveAll(dir); err != nil {
-			// A partially removed package leaves little to diagnose from later:
-			// report exactly what survived so a repeated ENOTEMPTY identifies
-			// its writer instead of only its victim.
-			return fmt.Errorf("%w: %s (leftover: %s)", err, dir, describeLeftovers(dir))
+			return fmt.Errorf("%w: %s", err, dir)
 		}
 	}
 	DeleteSnapshotCatalogFor(cow.BackendHybrid, id)
+	forgetHybridSnapshotPublish(id)
 	return nil
-}
-
-// Bounds on describeLeftovers: a leftover is normally a handful of recreated
-// entries, so listing more than this only makes the error harder to read and
-// walking forever would make a failing cleanup slower than the failure.
-const (
-	leftoverListLimit  = 8
-	leftoverVisitLimit = 256
-)
-
-// describeLeftovers summarizes what is still under dir after a failed removal:
-// the surviving entries with their type and relative path, the depth of the
-// deepest one, and the total count. A publisher staging directory, a file
-// recreated by a late writer, and a plain permission error each look
-// different here.
-func describeLeftovers(dir string) string {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "gone (removal raced with a recreate)"
-		}
-		return fmt.Sprintf("unstatable: %v", err)
-	}
-	if !info.IsDir() {
-		return fmt.Sprintf("not a directory: mode=%v", info.Mode())
-	}
-	var (
-		parts    []string
-		seen     int
-		maxDepth int
-		more     bool
-	)
-	rootErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-		rel, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			return relErr
-		}
-		if rel == "." {
-			if walkErr != nil {
-				return walkErr // the directory itself cannot be listed
-			}
-			return nil
-		}
-		seen++
-		if seen > leftoverVisitLimit {
-			more = true
-			return fs.SkipAll
-		}
-		if depth := strings.Count(rel, string(os.PathSeparator)) + 1; depth > maxDepth {
-			maxDepth = depth
-		}
-		if len(parts) < leftoverListLimit {
-			parts = append(parts, rel+"["+describeLeftoverEntry(path, d, walkErr)+"]")
-		}
-		return nil
-	})
-	if rootErr != nil && seen == 0 {
-		return fmt.Sprintf("unreadable: %v", rootErr)
-	}
-	if seen == 0 {
-		return "empty now (rmdir raced with a recreate)"
-	}
-	summary := fmt.Sprintf("%d entr%s up to depth %d", seen, plural(seen), maxDepth)
-	if more {
-		// WalkDir is depth-first, so entries beyond the cap may sit deeper than
-		// anything already seen; report a lower bound instead of a false depth.
-		summary = fmt.Sprintf("more than %d entries, depth at least %d", leftoverVisitLimit, maxDepth)
-	}
-	if hidden := seen - len(parts); !more && hidden > 0 {
-		summary += fmt.Sprintf(" (%d not listed)", hidden)
-	}
-	return summary + ": " + strings.Join(parts, " ")
-}
-
-func describeLeftoverEntry(path string, d fs.DirEntry, walkErr error) string {
-	if walkErr != nil {
-		return "unreadable: " + walkErr.Error()
-	}
-	switch {
-	case d.IsDir():
-		return "dir"
-	case d.Type()&os.ModeSymlink != 0:
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "symlink->?"
-		}
-		return "symlink->" + target
-	default:
-		return "file"
-	}
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return "y"
-	}
-	return "ies"
 }
 
 // Persist the small local metadata files, including shim-written metadata.json,

@@ -69,15 +69,25 @@ func (p *hybridPublisher) Upload(ctx context.Context, snapshotID string) (*cow.R
 	return uuids, nil
 }
 
+const hybridPublishStateTTL = 10 * time.Minute
+
 // start launches one background publish per snapshot id. A second call for the
 // same id joins the running one instead of queueing another merge.
 func (p *hybridPublisher) start(id string) {
+	now := time.Now()
 	p.mu.Lock()
+	// Evict finished states past TTL so a long-lived Cubelet does not leak map
+	// entries across tens of thousands of snapshots/pauses.
+	for oldID, oldState := range p.states {
+		if oldID != id && !oldState.finished.IsZero() && now.Sub(oldState.finished) > hybridPublishStateTTL {
+			delete(p.states, oldID)
+		}
+	}
 	if _, ok := p.states[id]; ok {
 		p.mu.Unlock()
 		return
 	}
-	state := &hybridPublishState{done: make(chan struct{}), started: time.Now()}
+	state := &hybridPublishState{done: make(chan struct{}), started: now}
 	p.states[id] = state
 	p.mu.Unlock()
 
@@ -306,3 +316,28 @@ func hybridUploaderFor() (cow.Uploader, error) {
 }
 
 var errHybridPublishNotConfigured = errors.New("hybrid publisher is not configured")
+
+func (p *hybridPublisher) forget(id string) {
+	p.mu.Lock()
+	if st := p.states[id]; st != nil && !st.finished.IsZero() {
+		delete(p.states, id)
+	}
+	p.mu.Unlock()
+}
+
+// forgetHybridSnapshotPublish removes a completed publish entry when the
+// snapshot is cleaned up so p.states does not grow unboundedly.
+func forgetHybridSnapshotPublish(id string) {
+	if localStorage == nil {
+		return
+	}
+	hybrid, ok := localStorage.hybridManager.(*HybridStore)
+	if !ok || hybrid == nil {
+		return
+	}
+	cached, ok := hybridPublishers.Load(hybrid)
+	if !ok {
+		return
+	}
+	cached.(*hybridPublisher).forget(id)
+}

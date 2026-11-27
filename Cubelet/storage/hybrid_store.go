@@ -76,8 +76,6 @@ type HybridStore struct {
 	bindings     map[string]hybridDeviceIdentity
 	readDevice   func(string) (hybridDeviceIdentity, error)
 	discovery    singleflight.Group
-	cloneOnce    sync.Once
-	cloneSlots   chan struct{}
 }
 
 // keyedMutex serializes mutations per key (one CoW object name), while
@@ -230,14 +228,7 @@ func (s *HybridStore) command(ctx context.Context, args ...string) ([]byte, erro
 	if s.configPath != "" {
 		full = append([]string{"-c", s.configPath}, args...)
 	}
-	started := time.Now()
 	out, err := s.run(runCtx, s.cubestorCLIPath, full...)
-	if path := os.Getenv("CUBE_HYBRID_COMMAND_TRACE"); path != "" {
-		if f, openErr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600); openErr == nil {
-			fmt.Fprintf(f, "%s duration_us=%d error=%t args=%q\n", started.Format(time.RFC3339Nano), time.Since(started).Microseconds(), err != nil, full)
-			f.Close()
-		}
-	}
 	if err != nil {
 		message := strings.TrimSpace(string(out))
 		if message == "" {
@@ -286,20 +277,22 @@ func (s *HybridStore) create(ctx context.Context, name string, sizeBytes uint64,
 		return nil, fmt.Errorf("hybrid object %s size overflows block alignment", name)
 	}
 	sizeBytes = (sizeBytes + 4095) &^ uint64(4095)
-	// Hold the per-name lock across the whole sequence: existence check,
-	// create, attach. Releasing it between check and create would let two
-	// creators of the same name both pass the check.
+	// Hold the per-name lock across create + attach so concurrent creators of
+	// the same name serialize cleanly. Check local XFS first to fail fast on
+	// local/orphan collisions without touching JuiceFS; shared-dir collisions
+	// are rejected atomically by cubestorcli create (O_CREAT|O_EXCL).
 	unlock := s.nameLocks.lock(name)
 	defer unlock()
-	for _, dir := range []string{s.localDir, s.sharedDir} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return nil, fmt.Errorf("%w: name=%s kind=%s", ErrCowObjectAlreadyExists, name, kind)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
+	if _, err := os.Stat(filepath.Join(s.localDir, name)); err == nil {
+		return nil, fmt.Errorf("%w: name=%s kind=%s", ErrCowObjectAlreadyExists, name, kind)
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("stat hybrid object %s: %w", name, err)
 	}
 	if _, err := s.command(ctx, "create", "--size", strconv.FormatUint(sizeBytes, 10),
 		"--name", name); err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			return nil, fmt.Errorf("%w: name=%s kind=%s", ErrCowObjectAlreadyExists, name, kind)
+		}
 		return nil, err
 	}
 	dev, err := s.attachLocked(ctx, name)
@@ -342,18 +335,12 @@ func (s *HybridStore) cloneWithFollow(ctx context.Context, source, destination, 
 	// cloned through a shared lock because their writers have already finished.
 	// A missing local side must be materialized exclusively before it can be
 	// shared; do not attempt an RWMutex upgrade while holding destination locks.
-	sharedSource := ((strings.HasPrefix(source, "tpl-tpl-") && (strings.HasSuffix(source, "-memory") || strings.HasSuffix(source, "-rootfs"))) ||
-		(strings.HasPrefix(source, "tpl-snap-") && (strings.HasSuffix(source, "-memory") || strings.HasSuffix(source, "-rootfs")))) && source != destination
-	if _, err := os.Stat(filepath.Join(s.localDir, source)); err != nil {
-		sharedSource = false
-	}
+	immutableSource := hybridImmutableCloneSource(source)
+	localSource := filepath.Join(s.localDir, source)
+	sharedSource := immutableSource && source != destination
 	if sharedSource {
-		s.cloneOnce.Do(func() { s.cloneSlots = make(chan struct{}, 10) })
-		select {
-		case s.cloneSlots <- struct{}{}:
-			defer func() { <-s.cloneSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if _, err := os.Stat(localSource); err != nil {
+			sharedSource = false
 		}
 	}
 	lockName := func(name string) func() {
@@ -373,23 +360,23 @@ func (s *HybridStore) cloneWithFollow(ctx context.Context, source, destination, 
 		unlockSecond := lockName(second)
 		defer unlockSecond()
 	}
-	// Delete may have won between the optimistic stat and acquiring the read
-	// lock. Never materialize or attach a source under a shared lock.
-	if sharedSource {
-		if _, err := os.Stat(filepath.Join(s.localDir, source)); err != nil {
+	if _, err := os.Stat(localSource); err != nil {
+		if sharedSource {
+			// Delete may have won between the optimistic stat and acquiring
+			// the read lock. Never materialize under a shared lock.
+			return nil, err
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			// prepare materializes the local overlay from shared and is a no-op
+			// when it is already consistent.
+			if prepErr := s.prepareLocked(ctx, source); prepErr != nil {
+				return nil, fmt.Errorf("materialize hybrid source %s: %w", source, prepErr)
+			}
+		} else {
 			return nil, err
 		}
 	}
-	if _, err := os.Stat(filepath.Join(s.localDir, source)); errors.Is(err, os.ErrNotExist) {
-		// prepare materializes the local overlay from shared and is a no-op
-		// when it is already consistent, so it is safe on every path.
-		if _, prepErr := s.prepareLocked(ctx, source); prepErr != nil {
-			return nil, fmt.Errorf("materialize hybrid source %s: %w", source, prepErr)
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	if !hybridImmutableCloneSource(source) {
+	if !immutableSource {
 		device, err := s.findDevice(ctx, source)
 		if err != nil {
 			return nil, fmt.Errorf("find hybrid source device %s: %w", source, err)
@@ -614,14 +601,9 @@ func (s *HybridStore) CommitTemplateMemory(ctx context.Context, sourceName, temp
 // the hybridPublisher doing this in the background, so calling it there would
 // only duplicate work.
 //
-// The merge reads a stable local overlay while readers may still hold the same
-// NBD export; sync only touches the shared side.
-// PublishTemplateMemory merges a template's memory image into the shared store.
-//
-// Template construction is the one path that publishes and then keeps using the
-// object: every sandbox start clones it. Nothing else needs to happen here --
-// writers are already quiesced by the capture flow, so the merge reads a stable
-// local overlay.
+// Writers are already quiesced by the capture flow, so the merge reads a stable
+// local overlay while readers may still hold the same export; sync only touches
+// the shared side.
 func (s *HybridStore) PublishTemplateMemory(ctx context.Context, name string) error {
 	if err := validateHybridName(name); err != nil {
 		return err
@@ -691,21 +673,19 @@ func (s *HybridStore) findDevice(ctx context.Context, name string) (string, erro
 		}
 		device = r.Val.(map[string]string)[name]
 		if device != "" {
-			s.rememberDevice(name, device)
+			identity, identityErr := s.deviceIdentity(device)
+			if identityErr == nil && (identity.Name != name || identity.Socket != s.socketPath) {
+				return "", nil
+			}
+			s.rememberDeviceWithIdentity(name, device, identity, identityErr)
 		}
 		return device, nil
 	}
 }
 
-// listDevices maps export name to device path for attachments.
-//
-// `cubestorcli devices` reads each worker's cmdline and reports the export it
-// serves. That is the authoritative list, so it is used directly. The worker
-// identity is consulted only to confirm the device still points at the same
-// export: the cmdline no longer carries --unix (Cubelet uses `-c <config>`), so
-// an identity lookup that cannot resolve the socket is a limitation of the
-// probe, not evidence that the attachment is foreign. Treating it as foreign
-// would make every resolve attach the same export again.
+// listDevices maps export name to device path from `cubestorcli devices`.
+// Identity verification is deferred to findDevice for the single requested
+// export so discovery does not stat every unrelated device on the host.
 func (s *HybridStore) listDevices(ctx context.Context) (map[string]string, error) {
 	out, err := s.command(ctx, "devices")
 	if err != nil {
@@ -736,15 +716,7 @@ func (s *HybridStore) listDevices(ctx context.Context) (map[string]string, error
 		if socket != "" && socket != s.socketPath {
 			continue
 		}
-		device := filepath.Join("/dev", fields[0])
-		// Reject a reused slot only when the identity probe can prove a
-		// mismatch. An unresolvable probe leaves the reported name in charge.
-		if identity, identityErr := s.deviceIdentity(device); identityErr == nil {
-			if identity.Name != reportedName || identity.Socket != s.socketPath {
-				continue
-			}
-		}
-		devices[reportedName] = device
+		devices[reportedName] = filepath.Join("/dev", fields[0])
 	}
 	return devices, nil
 }
@@ -753,9 +725,9 @@ func (s *HybridStore) listDevices(ctx context.Context) (map[string]string, error
 //
 // A shared lifecycle lock permits background publication during attachment and
 // reads; already-attached exports return on a lock-free fast path without
-// touching the shared JuiceFS image (neither `overlay prepare` nor `os.Stat` on
-// sharedDir, both of which block in JuiceFS FUSE while background `overlay sync`
-// is fsyncing that file). For cold exports, a separate lock prevents duplicate
+// touching the shared JuiceFS image (neither `prepare` nor `os.Stat` on
+// sharedDir, both of which block in JuiceFS FUSE while background `sync` is
+// fsyncing that file). For cold exports, a separate lock prevents duplicate
 // attachments of one export.
 func (s *HybridStore) ResolveSnapshotMemory(ctx context.Context, name, kind string) (string, error) {
 	if err := validateHybridName(name); err != nil {
@@ -775,7 +747,6 @@ func (s *HybridStore) ResolveSnapshotMemory(ctx context.Context, name, kind stri
 			if err := s.validateLocalObject(name); err != nil {
 				return "", fmt.Errorf("validate owned hybrid device %s for %s: %w", device, name, err)
 			}
-			s.rememberDevice(name, device)
 			return device, nil
 		}
 	}
@@ -808,7 +779,6 @@ func (s *HybridStore) ResolveDevPath(ctx context.Context, name, kind string) (st
 				unlockRead()
 				return "", fmt.Errorf("validate owned hybrid device %s for %s: %w", device, name, err)
 			}
-			s.rememberDevice(name, device)
 			unlockRead()
 			return device, nil
 		}
@@ -823,7 +793,7 @@ func (s *HybridStore) ResolveDevPath(ctx context.Context, name, kind string) (st
 // attachLocked attaches name and returns its device path, reusing an existing
 // attachment. The caller must hold s.nameLocks for name; that lock is what
 // makes "look for an existing device, else attach" atomic, so two concurrent
-// resolves of the same export cannot both spawn a worker.
+// resolves of the same export cannot both attach it.
 func (s *HybridStore) attachLocked(ctx context.Context, name string) (string, error) {
 	owned := s.ownsDevice(name)
 	if device, err := s.findDevice(ctx, name); err != nil || device != "" {
@@ -836,7 +806,6 @@ func (s *HybridStore) attachLocked(ctx context.Context, name string) (string, er
 				s.forgetDevice(name)
 				return "", fmt.Errorf("refuse unowned hybrid device %s for %s: %w", device, name, objectErr)
 			}
-			s.rememberDevice(name, device)
 		}
 		return device, err
 	}
@@ -860,17 +829,11 @@ func (s *HybridStore) attachLocked(ctx context.Context, name string) (string, er
 		}
 	}
 	if device == "" {
-		if discovered, findErr := s.findDevice(ctx, name); findErr == nil && discovered != "" {
-			s.rememberDevice(name, discovered)
-		}
+		_, _ = s.findDevice(ctx, name)
 		return "", fmt.Errorf("cubestorcli attach %s returned no device: %s", name, strings.TrimSpace(string(out)))
 	}
 	if _, _, _, ok := parseHybridDevicePath(device); !ok {
 		return "", fmt.Errorf("cubestorcli attach %s returned invalid device %q", name, device)
-	}
-	if err := s.validateObjectPair(name); err != nil {
-		_, detachErr := s.detachDevice(context.Background(), name, device)
-		return "", errors.Join(fmt.Errorf("validate attached hybrid object %s: %w", name, err), detachErr)
 	}
 	s.rememberDevice(name, device)
 	return device, nil
@@ -927,6 +890,10 @@ func (s *HybridStore) validateDeactivateObjectPair(name string) error {
 // map; it is never held across a subprocess call.
 func (s *HybridStore) rememberDevice(name, device string) {
 	identity, identityErr := s.deviceIdentity(device)
+	s.rememberDeviceWithIdentity(name, device, identity, identityErr)
+}
+
+func (s *HybridStore) rememberDeviceWithIdentity(name, device string, identity hybridDeviceIdentity, identityErr error) {
 	s.devMu.Lock()
 	if s.ownedDevice == nil {
 		s.ownedDevice = make(map[string]string)
@@ -981,25 +948,6 @@ func (s *HybridStore) DeactivateByKind(ctx context.Context, name, kind string) e
 	// 1960ms of 3042ms). The hybridPublisher merges in the background while
 	// Master polls remote_status.
 	return nil
-}
-
-// BeginSnapshotDeactivate is part of the snapshotAsyncDeactivator contract.
-//
-// After guest memory has been dumped into the snapshot memory block device,
-// detach it immediately so paused/captured snapshots do not leak kernel
-// NBD/NVMe slots and cubestord FDs. `cubestorcli detach` flushes dirty kernel
-// page-cache blocks into the local overlay before disconnecting and leaves the
-// warm local overlay file intact for background `sync` and future restores.
-func (s *HybridStore) BeginSnapshotDeactivate(ctx context.Context, name, kind string) error {
-	if err := validateHybridName(name); err != nil {
-		return err
-	}
-	if err := validateHybridKind(kind); err != nil {
-		return err
-	}
-	unlock := s.nameLocks.lock(name)
-	defer unlock()
-	return s.deactivateLocked(ctx, name)
 }
 
 // publishVolume merges a captured object's local overlay into the shared image.
@@ -1068,17 +1016,9 @@ func isHybridObjectMissing(err error) bool {
 // cubestord never creates a volume: it opens an existing local file, validates
 // its UUID against shared, and fails otherwise. prepare is idempotent -- it
 // returns immediately when local already matches shared.
-func (s *HybridStore) prepareLocked(ctx context.Context, name string) (bool, error) {
-	out, err := s.command(ctx, "prepare", "--name", name)
-	if err != nil {
-		if isHybridObjectMissing(err) {
-			return false, err
-		}
-		return false, err
-	}
-	// `prepared <path> blocks <n>` means the file was (re)created; silence means
-	// the existing local overlay was already consistent.
-	return strings.HasPrefix(strings.TrimSpace(string(out)), "prepared "), nil
+func (s *HybridStore) prepareLocked(ctx context.Context, name string) error {
+	_, err := s.command(ctx, "prepare", "--name", name)
+	return err
 }
 
 func (s *HybridStore) deactivateLocked(ctx context.Context, name string) error {
@@ -1120,24 +1060,11 @@ func (s *HybridStore) deleteLocked(ctx context.Context, name string) error {
 	if err := s.deactivateLocked(ctx, name); err != nil {
 		return err
 	}
-	// Cleanup paths call this twice, so an object that is already gone must not
-	// be an error. cubestorcli dies when neither side exists, so check first.
-	present := false
-	for _, dir := range []string{s.localDir, s.sharedDir} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			present = true
-			break
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	if !present {
-		s.forgetDevice(name)
-		return nil
-	}
 	// When cubestor.conf is configured, `delete --name <name>` reads both
 	// local-dir and shared-dir from the config file; pass explicit dirs only
-	// when running without a config file.
+	// when running without a config file. Cleanup paths may call delete twice,
+	// so treat missing objects reported by cubestorcli as success without
+	// pre-statting sharedDir on JuiceFS.
 	deleteArgs := []string{"delete", "--name", name}
 	if s.configPath == "" {
 		deleteArgs = []string{"delete", "--dir", s.sharedDir, "--local-dir", s.localDir, "--name", name}
@@ -1164,9 +1091,6 @@ type cubestorInfo struct {
 // the volume using the directories configured in cubestor.conf.
 func (s *HybridStore) infoOverlay(ctx context.Context, dir, name string) (cubestorInfo, error) {
 	var info cubestorInfo
-	if err := validateHybridName(name); err != nil {
-		return info, err
-	}
 	if err := ctx.Err(); err != nil {
 		return info, err
 	}
@@ -1282,31 +1206,27 @@ func (s *HybridStore) GetMetrics(ctx context.Context) (map[string]uint64, error)
 		"used_bytes":     0,
 		"volume_count":   0,
 		"snapshot_count": 0,
+		"local_objects":  0,
 	}
-	objects := make(map[string]struct{})
-	for key, dir := range map[string]string{"local_objects": s.localDir, "shared_objects": s.sharedDir} {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-				metrics[key]++
-				objects[entry.Name()] = struct{}{}
-				info, err := entry.Info()
-				if err != nil {
-					return nil, err
-				}
-				if info.Size() > 0 {
-					metrics["used_bytes"] += uint64(info.Size())
-				}
+	// Scan only the node-local XFS overlay directory; sharedDir holds objects
+	// across the entire cluster on JuiceFS, where O(N) FUSE stats stall metrics.
+	entries, err := os.ReadDir(s.localDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			metrics["local_objects"]++
+			info, err := entry.Info()
+			if err != nil {
+				return nil, err
+			}
+			if info.Size() > 0 {
+				metrics["used_bytes"] += uint64(info.Size())
 			}
 		}
 	}
-	// cubestor does not persist Cube's volume/snapshot kind in the image.
-	// Report unique logical objects as volumes and retain the required common
-	// metric keys; backend-specific local/shared counters carry the useful split.
-	metrics["volume_count"] = uint64(len(objects))
+	metrics["volume_count"] = metrics["local_objects"]
 	metrics["total_bytes"] = metrics["used_bytes"]
 	return metrics, nil
 }

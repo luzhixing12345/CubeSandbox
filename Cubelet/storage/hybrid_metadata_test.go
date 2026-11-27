@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -99,58 +97,4 @@ func TestHybridLegacyMetadataAndStaging(t *testing.T) {
 	require.Empty(t, entries)
 	_, err = GetLocalSnapshotFor(ctx, cow.BackendHybrid, id)
 	require.True(t, errors.Is(err, ErrSnapshotCatalogNotFound))
-}
-
-func TestDescribeLeftovers(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "snap")
-	require.Equal(t, "gone (removal raced with a recreate)", describeLeftovers(dir))
-
-	require.NoError(t, os.MkdirAll(dir, 0755))
-	require.Equal(t, "empty now (rmdir raced with a recreate)", describeLeftovers(dir))
-
-	// A staging directory, a recreated file and a shim spec link are the three
-	// shapes worth telling apart in a repeated ENOTEMPTY.
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, SnapshotMetadataDir, "2C2000M"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, SnapshotMetadataDir, "2C2000M", "metadata.json"), []byte("{}"), 0644))
-	require.NoError(t, os.Symlink("metadata", filepath.Join(dir, "2C2000M")))
-	got := describeLeftovers(dir)
-	require.Contains(t, got, "4 entries up to depth 3")
-	require.Contains(t, got, "2C2000M[symlink->metadata]")
-	require.Contains(t, got, SnapshotMetadataDir+"[dir]")
-	// Naming the survivors must not hide the files beneath them.
-	require.Contains(t, describeLeftovers(filepath.Join(dir, SnapshotMetadataDir)), "2C2000M[dir]")
-
-	// Plain files are labelled so a late writer is distinguishable from a dir.
-	single := filepath.Join(t.TempDir(), "single")
-	require.NoError(t, os.MkdirAll(single, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(single, "metadata.json"), []byte("{}"), 0644))
-	require.Equal(t, "1 entry up to depth 1: metadata.json[file]", describeLeftovers(single))
-
-	// A non-directory at the path means the removal raced with a replacement.
-	file := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(file, []byte("x"), 0644))
-	require.Contains(t, describeLeftovers(file), "not a directory: mode=")
-}
-
-func TestDescribeLeftoversBoundsOutput(t *testing.T) {
-	dir := t.TempDir()
-	deep := dir
-	for depth := 0; depth < 4; depth++ {
-		deep = filepath.Join(deep, "level")
-	}
-	require.NoError(t, os.MkdirAll(deep, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(deep, "leaf"), []byte("x"), 0644))
-	require.Equal(t,
-		"5 entries up to depth 5: level[dir] level/level[dir] level/level/level[dir] level/level/level/level[dir] level/level/level/level/leaf[file]",
-		describeLeftovers(dir))
-}
-
-func TestDescribeLeftoversTruncatesLargeTrees(t *testing.T) {
-	dir := t.TempDir()
-	for i := 0; i < leftoverVisitLimit+10; i++ {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%03d", i)), []byte("x"), 0644))
-	}
-	got := describeLeftovers(dir)
-	require.Contains(t, got, fmt.Sprintf("more than %d entries", leftoverVisitLimit))
-	require.LessOrEqual(t, strings.Count(got, "[file]"), leftoverListLimit)
 }

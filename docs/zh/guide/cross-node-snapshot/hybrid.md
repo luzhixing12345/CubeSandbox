@@ -248,11 +248,6 @@ Cubelet 的 detach 由 worker 身份校验后直接 `nbd detach --device`，
 cubestord 的卷缓存锁只保护镜像索引和同名打开/关闭状态；文件 I/O 和 flock
 在全局锁外执行。不同镜像可以同时打开，同名镜像需等待前一次打开或关闭完成。
 
-需要排查 CLI 耗时时，可给 Cubelet 设置 `CUBE_HYBRID_COMMAND_TRACE=/tmp/hybrid-commands.log`。
-每次 CLI 调用记录时间、耗时（微秒）、是否失败和参数（含自动注入的 `-c`）。该开关默认关闭。
-它只统计命令耗时，不包含命令前等待对象锁的时间。结合 `CUBE_COMMIT_STAGE_TRACE`
-和暂停阶段计时可以区分命令耗时与其他等待。
-
 重启 Cubelet 后应等待 9999 端口就绪，并确认依赖它的 `cube-sandbox-cube-egress.service`
 及 `cube-sandbox-cube-egress-net.service` 正常运行，再进行生命周期基准。
 
