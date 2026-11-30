@@ -66,7 +66,19 @@ func testHybridTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) 
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return []byte("cloned a -> b\nsize 8192\n"), nil
+			src, dst := args[len(args)-2], args[len(args)-1]
+			for _, dir := range []string{s.localDir, s.sharedDir} {
+				raw, err := os.ReadFile(filepath.Join(dir, src))
+				if err != nil {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(dir, dst), raw, 0o600); err != nil {
+					return nil, err
+				}
+			}
+			return []byte("cloned a -> b\n"), nil
+		case "info":
+			return hybridInfoResponse(args, 8192), nil
 		}
 		return nil, fmt.Errorf("unexpected %v", args)
 	}
@@ -123,7 +135,17 @@ func TestHybridResolveAttachedSourceDuringClone(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return []byte("cloned a -> b\nsize 8192\n"), nil
+			src, dst := stripped[len(stripped)-2], stripped[len(stripped)-1]
+			for _, dir := range []string{s.localDir, s.sharedDir} {
+				raw, err := os.ReadFile(filepath.Join(dir, src))
+				if err != nil {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(dir, dst), raw, 0o600); err != nil {
+					return nil, err
+				}
+			}
+			return []byte("cloned a -> b\n"), nil
 		}
 		return base(ctx, path, args...)
 	}
@@ -201,9 +223,7 @@ func TestHybridRestoreDuringPublication(t *testing.T) {
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		for len(args) >= 2 && args[0] == "-c" {
-			args = args[2:]
-		}
+		args = hybridTestArgs(args)
 		if len(args) >= 1 && args[0] == "sync" {
 			close(started)
 			<-release
@@ -305,9 +325,7 @@ func TestHybridRestoreAttachesWithoutRedundantPrepare(t *testing.T) {
 	base := s.run
 	attached := false
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		for len(args) >= 2 && args[0] == "-c" {
-			args = args[2:]
-		}
+		args = hybridTestArgs(args)
 		if len(args) >= 1 && args[0] == "attach" {
 			attached = true
 		}

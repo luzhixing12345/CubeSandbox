@@ -222,10 +222,14 @@ func (s *HybridStore) command(ctx context.Context, args ...string) ([]byte, erro
 	defer cancel()
 	// cubestorcli and cubestord share one config file: it carries the socket
 	// path, local-dir and shared-dir, so every subcommand below only passes
-	// the operation and the object name.
-	full := args
+	// the operation and the object name. Cubelet consumes results
+	// programmatically, so success notices are suppressed: --quiet keeps the
+	// daemon log free of "cloned x -> y" style lines that nobody reads and that
+	// used to be parsed here by accident. Commands whose stdout IS the result
+	// (info/list/devices/attach/check/diff) are unaffected by the flag.
+	full := append([]string{"--quiet"}, args...)
 	if s.configPath != "" {
-		full = append([]string{"-c", s.configPath}, args...)
+		full = append([]string{"-c", s.configPath}, full...)
 	}
 	out, err := s.run(runCtx, s.cubestorCLIPath, full...)
 	if err != nil {
@@ -391,26 +395,15 @@ func (s *HybridStore) cloneWithFollow(ctx context.Context, source, destination, 
 		cloneArgs = append(cloneArgs, "--follow", "true")
 	}
 	cloneArgs = append(cloneArgs, source, destination)
-	out, err := s.command(ctx, cloneArgs...)
-	if err != nil {
+	if _, err := s.command(ctx, cloneArgs...); err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return nil, fmt.Errorf("%w: name=%s kind=%s", ErrCowObjectAlreadyExists, destination, kind)
 		}
 		return nil, err
 	}
-	// clone prints `size <bytes>` for the copy it produced, so the normal path
-	// costs no extra process. Fall back to GetSizeBytes if absent.
-	var size uint64
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "size" {
-			size, err = strconv.ParseUint(fields[1], 10, 64)
-			break
-		}
-	}
-	if size == 0 && err == nil {
-		size, err = s.GetSizeBytes(ctx, destination)
-	}
+	// clone reports only what it copied, so the size is read back with the
+	// header-only `info --size`: one pread, no block-map or delta scan.
+	size, err := s.infoSizeBytes(ctx, destination)
 	if err != nil {
 		cleanupErr := s.deleteLocked(context.Background(), destination)
 		return nil, errors.Join(err, cleanupErr)
@@ -1136,9 +1129,46 @@ func (s *HybridStore) infoOverlay(ctx context.Context, dir, name string) (cubest
 	return info, nil
 }
 
+// infoSizeBytes reads one object's virtual size with `cubestorcli info --size`
+// and does not parse anything else. The command prints a single number from the
+// header, so it costs one pread on the local overlay instead of the block-map
+// and delta-bitmap scan a full `info` performs.
+func (s *HybridStore) infoSizeBytes(ctx context.Context, name string) (uint64, error) {
+	out, err := s.command(ctx, "info", "--name", name, "--size")
+	if err != nil {
+		if isHybridObjectMissing(err) {
+			return 0, &CowObjectMissingError{VolumeName: name, Cause: err}
+		}
+		return 0, err
+	}
+	size, err := parseHybridSizeOutput(out, name)
+	if err != nil {
+		return 0, err
+	}
+	return size, nil
+}
+
+// parseHybridSizeOutput reads the single number `info --size` prints. An empty
+// or non-numeric payload means the CLI and Cubelet disagree about the output
+// contract, which must fail loudly instead of yielding a silent zero size.
+func parseHybridSizeOutput(out []byte, name string) (uint64, error) {
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return 0, fmt.Errorf("cubestorcli info --size %s printed no size", name)
+	}
+	size, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("cubestorcli info --size %s printed %q: %w", name, text, err)
+	}
+	if size == 0 {
+		return 0, fmt.Errorf("cubestorcli info --size %s reported zero size", name)
+	}
+	return size, nil
+}
+
 // GetSizeBytes reports an object's virtual size. Attached block devices
 // (/dev/nbdN or /dev/nvmeXnY) are read directly from /sys/block/<dev>/size
-// with no subprocess; unattached volumes fall back to `cubestorcli info`.
+// with no subprocess; unattached volumes ask for just the size.
 func (s *HybridStore) GetSizeBytes(ctx context.Context, name string) (uint64, error) {
 	if err := validateHybridName(name); err != nil {
 		return 0, err
@@ -1154,11 +1184,7 @@ func (s *HybridStore) GetSizeBytes(ctx context.Context, name string) (uint64, er
 			return size, nil
 		}
 	}
-	info, err := s.infoOverlay(ctx, "", name)
-	if err != nil {
-		return 0, err
-	}
-	return info.virtualSize, nil
+	return s.infoSizeBytes(ctx, name)
 }
 
 func parseCubestorInfo(out []byte) (cubestorInfo, error) {
