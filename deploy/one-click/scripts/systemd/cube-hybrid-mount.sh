@@ -28,6 +28,9 @@ NVME_IO_QUEUES="${CUBE_HYBRID_NVME_IO_QUEUES:-4}"
 CONTROL_SOCKET="${CUBE_HYBRID_CONTROL_SOCKET:-/run/cubestord.ctl}"
 CUBESTORD_BIN="${CUBE_HYBRID_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
 CUBESTORCLI_BIN="${CUBE_HYBRID_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
+# Keep in sync with the pidfile key written by write_cubestor_conf: stop may run
+# in a fresh shell and has no other way to find the daemon.
+CUBESTORD_PIDFILE="/run/cubestord.pid"
 # cubestord and cubestorcli share this file: it carries the frontend
 # (nbd/nvme on loopback TCP), control-socket, local-dir and shared-dir, so
 # Cubelet's CLI invocations only run generic top-level commands.
@@ -95,11 +98,43 @@ cleanup_nbd_devices() {
   [[ "${failed}" -eq 0 ]]
 }
 
+# stop_cubestord terminates cubestord and waits for it to release its JuiceFS
+# file handles. The ExecStop invocation runs in a fresh shell where the
+# CUBESTORD_PID of `start` does not exist, so the pidfile written by cubestord
+# itself is the only reliable handle. Skipping this wait is what made JuiceFS
+# spin for its full 30s internal umount timeout and pushed the stop past
+# TimeoutStopSec.
+stop_cubestord() {
+  local pid="${CUBESTORD_PID:-}"
+  if [[ -z "${pid}" ]] && [[ -r "${CUBESTORD_PIDFILE}" ]]; then
+    pid="$(cat "${CUBESTORD_PIDFILE}" 2>/dev/null)"
+  fi
+  if [[ -z "${pid}" ]] || ! [[ "${pid}" =~ ^[0-9]+$ ]]; then
+    return 0
+  fi
+  kill "${pid}" >/dev/null 2>&1 || true
+  # cubestord closes the shared/local images on exit; waiting here is what lets
+  # the following JuiceFS umount complete immediately instead of timing out.
+  local i
+  for i in $(seq 1 100); do
+    kill -0 "${pid}" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  log "cubestord (${pid}) did not exit after 10s; sending SIGKILL"
+  kill -9 "${pid}" >/dev/null 2>&1 || true
+  for i in $(seq 1 30); do
+    kill -0 "${pid}" 2>/dev/null || return 0
+    sleep 0.1
+  done
+}
+
 stop_components() {
   set +e
+  # cubestord first: it holds open handles on the JuiceFS mount, and
+  # cleanup_nbd_devices detaches exports that only settle once it is gone.
+  stop_cubestord
   cleanup_nbd_devices all
-  [[ -n "${CUBESTORD_PID:-}" ]] && kill "${CUBESTORD_PID}" >/dev/null 2>&1
-  docker stop --time 30 "${CONTAINER_NAME}" >/dev/null 2>&1
+  docker stop --time 10 "${CONTAINER_NAME}" >/dev/null 2>&1
   [[ -n "${JFS_PID:-}" ]] && wait "${JFS_PID}" >/dev/null 2>&1
   if is_juicefs_mount; then
     fusermount -uz "${MOUNT_PATH}" 2>/dev/null || umount -l "${MOUNT_PATH}" 2>/dev/null
