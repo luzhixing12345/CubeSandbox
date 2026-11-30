@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,11 +39,6 @@ var (
 
 type hybridCommandRunner func(context.Context, string, ...string) ([]byte, error)
 
-type hybridDevicePin struct {
-	device string
-	closer io.Closer
-}
-
 // HybridStore adapts cubestor's persistent local overlay to Cube's CoW Store
 // contract. cubestor owns the on-disk format and kernel block device lifecycle
 // (NBD or NVMe/TCP, selected via cubestor.conf); Cube stores only stable export
@@ -56,8 +50,7 @@ type hybridDevicePin struct {
 // so a single mutex serialized every concurrent sandbox creation and made
 // template start scale linearly worse with concurrency. Instead:
 //
-//   - devMu guards ownedDevice, bindings, and pins; every critical section is a
-//     map read or write (never open or close a pin FD while holding devMu).
+//   - devMu guards ownedDevice and bindings; every critical section is a map read or write.
 //   - nameLocks serializes the attach/detach lifecycle of ONE object, which is
 //     what actually needs ordering: two attaches for the same export would
 //     otherwise race on the same image. Unrelated objects run in parallel.
@@ -80,9 +73,7 @@ type HybridStore struct {
 	nameLocks    keyedMutex
 	restoreLocks keyedMutex
 	bindings     map[string]hybridDeviceIdentity
-	pins         map[string]hybridDevicePin // Read-only FDs pinning shared memory bdev page cache; guarded by devMu.
 	readDevice   func(string) (hybridDeviceIdentity, error)
-	openPin      func(string) (io.Closer, error)
 	discovery    singleflight.Group
 }
 
@@ -755,7 +746,6 @@ func (s *HybridStore) ResolveSnapshotMemory(ctx context.Context, name, kind stri
 			if err := s.validateLocalObject(name); err != nil {
 				return "", fmt.Errorf("validate owned hybrid device %s for %s: %w", device, name, err)
 			}
-			s.pinMemoryDevice(name, device)
 			return device, nil
 		}
 	}
@@ -788,7 +778,6 @@ func (s *HybridStore) ResolveDevPath(ctx context.Context, name, kind string) (st
 				unlockRead()
 				return "", fmt.Errorf("validate owned hybrid device %s for %s: %w", device, name, err)
 			}
-			s.pinMemoryDevice(name, device)
 			unlockRead()
 			return device, nil
 		}
@@ -816,7 +805,6 @@ func (s *HybridStore) attachLocked(ctx context.Context, name string) (string, er
 				s.forgetDevice(name)
 				return "", fmt.Errorf("refuse unowned hybrid device %s for %s: %w", device, name, objectErr)
 			}
-			s.pinMemoryDevice(name, device)
 		}
 		return device, err
 	}
@@ -847,7 +835,6 @@ func (s *HybridStore) attachLocked(ctx context.Context, name string) (string, er
 		return "", fmt.Errorf("cubestorcli attach %s returned invalid device %q", name, device)
 	}
 	s.rememberDevice(name, device)
-	s.pinMemoryDevice(name, device)
 	return device, nil
 }
 
@@ -923,100 +910,12 @@ func (s *HybridStore) rememberDeviceWithIdentity(name, device string, identity h
 	s.devMu.Unlock()
 }
 
-// hybridMemoryPinTarget reports whether name is a shared immutable memory
-// snapshot (template, runtime snapshot, or pause snapshot: tpl-<id>-memory).
-// Netlink-attached NBD devices have no background waiter holding the device
-// open, so when the last sandbox closes /dev/nbdN the kernel drops
-// bdev->bd_openers to 0 and evicts the block-device page cache. Holding one
-// read-only FD keeps the page cache hot across sequential restores until the
-// export is detached.
-func hybridMemoryPinTarget(name string) bool {
-	return strings.HasPrefix(name, "tpl-") && strings.HasSuffix(name, "-memory")
-}
-
-// pinMemoryDevice keeps one read-only FD open on an attached template/snapshot
-// memory block device. Callers must hold s.nameLocks (shared or exclusive) for
-// name so pinning never races with deactivateLocked or Close. Best-effort: open
-// failures are ignored because pinning is purely a page-cache optimization.
-func (s *HybridStore) pinMemoryDevice(name, device string) {
-	if device == "" || !hybridMemoryPinTarget(name) {
-		return
-	}
-	s.devMu.Lock()
-	if cur, ok := s.pins[name]; ok && cur.device == device {
-		s.devMu.Unlock()
-		return
-	}
-	s.devMu.Unlock()
-
-	openFn := s.openPin
-	if openFn == nil {
-		openFn = func(path string) (io.Closer, error) { return os.Open(path) }
-	}
-	closer, err := openFn(device)
-	if err != nil || closer == nil {
-		return
-	}
-
-	var toClose io.Closer
-	s.devMu.Lock()
-	if s.ownedDevice[name] != device {
-		toClose = closer
-	} else if cur, ok := s.pins[name]; ok && cur.device == device {
-		toClose = closer
-	} else {
-		if ok {
-			toClose = cur.closer
-		}
-		if s.pins == nil {
-			s.pins = make(map[string]hybridDevicePin)
-		}
-		s.pins[name] = hybridDevicePin{device: device, closer: closer}
-	}
-	s.devMu.Unlock()
-
-	if toClose != nil {
-		_ = toClose.Close()
-	}
-}
-
-func (s *HybridStore) unpinDevice(name string) {
-	s.devMu.Lock()
-	pin, ok := s.pins[name]
-	if ok {
-		delete(s.pins, name)
-	}
-	s.devMu.Unlock()
-	if ok && pin.closer != nil {
-		_ = pin.closer.Close()
-	}
-}
-
-func (s *HybridStore) unpinAllDevices() {
-	s.devMu.Lock()
-	pins := s.pins
-	s.pins = nil
-	s.devMu.Unlock()
-	for _, pin := range pins {
-		if pin.closer != nil {
-			_ = pin.closer.Close()
-		}
-	}
-}
-
 func (s *HybridStore) forgetDevice(name string) {
 	s.devMu.Lock()
 	delete(s.unattached, name)
 	delete(s.ownedDevice, name)
 	delete(s.bindings, name)
-	pin, pinned := s.pins[name]
-	if pinned {
-		delete(s.pins, name)
-	}
 	s.devMu.Unlock()
-	if pinned && pin.closer != nil {
-		_ = pin.closer.Close()
-	}
 }
 
 func (s *HybridStore) ownsDevice(name string) bool {
@@ -1053,7 +952,7 @@ func (s *HybridStore) DeactivateByKind(ctx context.Context, name, kind string) e
 // FlushDeviceLight writes back dirty pages from the kernel block device page
 // cache into cubestord's local overlay cache via `cubestorcli flush --light`
 // (sync_file_range), without issuing fsync/NBD_CMD_FLUSH and without detaching
-// the device or dropping its page cache pin.
+// the device.
 func (s *HybridStore) FlushDeviceLight(ctx context.Context, name, kind string) error {
 	if err := validateHybridName(name); err != nil {
 		return err
@@ -1151,7 +1050,6 @@ func (s *HybridStore) deactivateLocked(ctx context.Context, name string) error {
 		return err
 	}
 	if device == "" {
-		s.unpinDevice(name)
 		return nil
 	}
 	if !s.ownsDevice(name) {
@@ -1159,9 +1057,6 @@ func (s *HybridStore) deactivateLocked(ctx context.Context, name string) error {
 			return fmt.Errorf("refuse to deactivate unowned hybrid device %s for %s: %w", device, name, err)
 		}
 	}
-	// Release our read-only cache pin before NBD_DISCONNECT so the kernel sees
-	// bd_openers drop to 0 once no live sandbox references the export.
-	s.unpinDevice(name)
 	// cubestorcli nbd detach flushes the block device before NBD_DISCONNECT and
 	// waits on the detach fence until cubestord releases the local file lock, so
 	// no separate pre-detach flush subprocess is needed.
@@ -1384,12 +1279,10 @@ func (s *HybridStore) Close(ctx context.Context) error {
 		// Validate this exact worker rather than enumerating other devices.
 		actual, identityErr := s.deviceIdentity(device)
 		if identityErr != nil || actual.Name != name || actual.Socket != s.socketPath {
-			s.unpinDevice(name)
 			closeErr = errors.Join(closeErr, fmt.Errorf("cannot verify owned device %s for %s: %v", device, name, identityErr))
 			unlock()
 			continue
 		}
-		s.unpinDevice(name)
 		// cubestorcli nbd detach flushes the block device before NBD_DISCONNECT
 		// and waits for cubestord to release the local file lock.
 		if _, err := s.detachDevice(ctx, name, device); err != nil {
@@ -1400,6 +1293,5 @@ func (s *HybridStore) Close(ctx context.Context) error {
 		s.forgetDevice(name)
 		unlock()
 	}
-	s.unpinAllDevices()
 	return closeErr
 }

@@ -27,6 +27,7 @@ FRONTEND_TYPE="${CUBE_HYBRID_FRONTEND:-nbd}"
 NVME_IO_QUEUES="${CUBE_HYBRID_NVME_IO_QUEUES:-4}"
 CONTROL_SOCKET="${CUBE_HYBRID_CONTROL_SOCKET:-/run/cubestord.ctl}"
 CUBESTORD_BIN="${CUBE_HYBRID_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
+CUBESTORCLI_BIN="${CUBE_HYBRID_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 # cubestord and cubestorcli share this file: it carries the frontend
 # (nbd/nvme on loopback TCP), control-socket, local-dir and shared-dir, so
 # Cubelet's CLI invocations only run generic top-level commands.
@@ -50,8 +51,53 @@ ensure_shared_mountpoint() {
   mount --make-shared "${MOUNT_PATH}"
 }
 
+cleanup_nbd_devices() {
+  local mode="${1:-all}" binding base version endpoint export plugin local_dir daemon_pid extra
+  local kernel_pid device size failed=0
+  [[ "${FRONTEND_TYPE}" == nbd && -x "${CUBESTORCLI_BIN}" && -f "${CUBESTOR_CONF}" ]] || return 0
+  for binding in /run/cubestor/nbd/nbd*; do
+    [[ -f "${binding}" && ! -L "${binding}" ]] || continue
+    base="${binding##*/}"
+    [[ "${base}" =~ ^nbd[0-9]+$ ]] || continue
+    IFS='|' read -r version endpoint export plugin local_dir daemon_pid extra < "${binding}" || true
+    [[ "${version}" == 2 && "${plugin}" == cubestor && "${local_dir}" == "${LOCAL_DIR}" ]] || continue
+    # The binding is only a hint. A live PID must never be touched by the
+    # stale-device sweep used while Cubelet is running.
+    [[ -r "/sys/block/${base}/size" ]] || continue
+    read -r size < "/sys/block/${base}/size" || continue
+    [[ "${size}" =~ ^[0-9]+$ && "${size}" -gt 0 ]] || continue
+    if [[ "${mode}" == stale || "${mode}" == list ]]; then
+      [[ -r "/sys/block/${base}/pid" ]] || continue
+      read -r kernel_pid < "/sys/block/${base}/pid" || continue
+      [[ "${kernel_pid}" =~ ^[0-9]+$ && ! -d "/proc/${kernel_pid}" ]] || continue
+    fi
+    device="/dev/${base}"
+    if [[ "${mode}" == list ]]; then
+      log "stale ${device}"
+      continue
+    fi
+    if [[ "${mode}" == stale ]] && fuser -s "${device}" 2>/dev/null; then
+      log "busy ${device}: block device is still open"
+      failed=$((failed + 1))
+      continue
+    fi
+    if ! timeout 8s "${CUBESTORCLI_BIN}" -c "${CUBESTOR_CONF}" detach --device "${device}" >/dev/null 2>&1; then
+      read -r size < "/sys/block/${base}/size" || size=0
+      if [[ "${size}" =~ ^[0-9]+$ && "${size}" -gt 0 ]]; then
+        log "failed to detach ${device}"
+        failed=$((failed + 1))
+        continue
+      fi
+    fi
+    log "detached ${device}"
+  done
+  [[ "${mode}" != list ]] || return 0
+  [[ "${failed}" -eq 0 ]]
+}
+
 stop_components() {
   set +e
+  cleanup_nbd_devices all
   [[ -n "${CUBESTORD_PID:-}" ]] && kill "${CUBESTORD_PID}" >/dev/null 2>&1
   docker stop --time 30 "${CONTAINER_NAME}" >/dev/null 2>&1
   [[ -n "${JFS_PID:-}" ]] && wait "${JFS_PID}" >/dev/null 2>&1
@@ -232,5 +278,7 @@ do_start() {
 case "${1:-}" in
   start) do_start ;;
   stop) stop_components ;;
-  *) die "usage: $0 start|stop" ;;
+  cleanup-stale-nbd) cleanup_nbd_devices stale ;;
+  list-stale-nbd) cleanup_nbd_devices list ;;
+  *) die "usage: $0 start|stop|cleanup-stale-nbd|list-stale-nbd" ;;
 esac
