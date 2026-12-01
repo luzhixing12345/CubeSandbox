@@ -27,6 +27,7 @@ import (
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/service/sandbox"
 	sandboxtypes "github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/service/sandbox/types"
 	cubeboxv1 "github.com/tencentcloud/CubeSandbox/pkgs/proto/services/cubebox/v1"
+	snapshotv1 "github.com/tencentcloud/CubeSandbox/pkgs/proto/services/snapshot/v1"
 	"github.com/tencentcloud/CubeSandbox/pkgs/snapshotmode"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -662,7 +663,7 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 		logger.Warnf("set snapshot request cache failed: %v", cacheErr)
 	}
 	if snapUpdates["remote_status"] == constants.RemoteStatusInProgress {
-		remotestatus.WatchSnapshot(ctx, snapshotID, nodeIP, commitBackend, exportUUIDs, mode)
+		remotestatus.WatchSnapshot(ctx, snapshotID, nodeID, nodeIP, commitBackend, exportUUIDs, mode)
 	}
 	success = true
 	publishCheckpoint(ctx)
@@ -1230,6 +1231,7 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 	defer func() {
 		endSnapshotStageSpan(cleanupSpan, spanErr, recover())
 	}()
+	cleanupFailed := false
 	if strings.TrimSpace(nodeIP) != "" && strings.TrimSpace(snapshotID) != "" {
 		rsp, cleanupErr := cubelet.CleanupTemplate(cleanupCtx, cubelet.GetCubeletAddr(nodeIP), &cubeboxv1.CleanupTemplateRequest{
 			RequestID:  uuid.NewString(),
@@ -1237,8 +1239,10 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 			Backend:    pinnedCleanupBackend(backend),
 		})
 		if cleanupErr != nil {
+			cleanupFailed = true
 			spanErr = errors.Join(spanErr, fmt.Errorf("cleanup template: %w", cleanupErr))
 		} else if rsp.GetRet() == nil || int(rsp.GetRet().GetRetCode()) != int(errorcode.ErrorCode_Success) {
+			cleanupFailed = true
 			msg := "cleanup template failed"
 			if rsp.GetRet() != nil && strings.TrimSpace(rsp.GetRet().GetRetMsg()) != "" {
 				msg = rsp.GetRet().GetRetMsg()
@@ -1249,10 +1253,36 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 	if delErr := deleteReplicasByTemplateID(cleanupCtx, snapshotID); delErr != nil {
 		spanErr = errors.Join(spanErr, delErr)
 	}
-	defErr := updateSnapshotFields(cleanupCtx, snapshotID, map[string]any{
+	snapFields := map[string]any{
 		"status":     StatusFailed,
 		"last_error": cause.Error(),
-	})
+	}
+	watchInProgress := false
+	if constants.IsRemoteTrackedBackend(backend) {
+		commitRejected := commitRsp != nil && (commitRsp.GetRet() == nil ||
+			int(commitRsp.GetRet().GetRetCode()) != int(errorcode.ErrorCode_Success))
+		if !commitRejected && cleanupFailed && (constants.IsJFSBackend(backend) || constants.IsHybridBackend(backend)) {
+			// CommitSandbox either succeeded or its response was lost, and local
+			// cleanup failed, so Cubelet may still be publishing/writing back.
+			// Query Cubelet before settling to a terminal remote_status.
+			var remoteStatus string
+			remoteStatus, watchInProgress = resolveUncertainRemoteStatus(cleanupCtx, snapshotID, nodeIP, backend)
+			snapFields["remote_status"] = remoteStatus
+		} else {
+			// Commit was explicitly rejected, or local cleanup succeeded (or
+			// backend is s3): settle remote_status out of pending so the failed
+			// row does not stay permanently undeletable.
+			snapFields["remote_status"] = constants.RemoteStatusFailed
+		}
+	}
+	defErr := updateSnapshotFields(cleanupCtx, snapshotID, snapFields)
+	if defErr == nil && watchInProgress {
+		mode := snapshotmode.Full
+		if commitRsp != nil {
+			mode = snapshotmode.Normalize(commitRsp.GetSnapshotMode())
+		}
+		remotestatus.WatchSnapshot(cleanupCtx, snapshotID, "", nodeIP, backend, "", mode)
+	}
 	jobErr := updateTemplateImageJob(cleanupCtx, jobID, map[string]any{
 		"status":          JobStatusFailed,
 		"phase":           JobPhaseRegistering,
@@ -1263,6 +1293,45 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 	invalidateTemplateCaches(snapshotID)
 	spanErr = errors.Join(spanErr, defErr, jobErr)
 	return errors.Join(defErr, jobErr)
+}
+
+const uncertainRemoteStatusQueryTimeout = 5 * time.Second
+
+// resolveUncertainRemoteStatus queries Cubelet's actual publish state when a
+// jfs/hybrid snapshot create fails or times out with an uncertain commit
+// outcome. Only an explicit terminal answer (ready/failed) settles the row;
+// an active publish or unreachable node hands off to remote_status=inprogress
+// so DeleteSnapshot waits until remotestatus confirms publication has finished.
+func resolveUncertainRemoteStatus(ctx context.Context, snapshotID, nodeIP, backend string) (string, bool) {
+	hostIP := strings.TrimSpace(nodeIP)
+	snapshotID = strings.TrimSpace(snapshotID)
+	if hostIP == "" || snapshotID == "" {
+		// remotestatus skips rows with no host IP, so inprogress would strand
+		// the record forever.
+		return constants.RemoteStatusFailed, false
+	}
+	queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uncertainRemoteStatusQueryTimeout)
+	defer cancel()
+	st, err := cubelet.SnapshotStatus(queryCtx, cubelet.GetCubeletAddr(hostIP), &snapshotv1.StatusRequest{
+		RequestId:  uuid.NewString(),
+		SnapshotId: snapshotID,
+		Backend:    backend,
+	})
+	if err != nil || st == nil {
+		log.G(ctx).Warnf("resolve uncertain remote_status for snapshot %s (%s) on %s failed, hand off to inprogress: %v",
+			snapshotID, backend, hostIP, err)
+		return constants.RemoteStatusInProgress, true
+	}
+	switch strings.ToLower(strings.TrimSpace(st.GetState())) {
+	case constants.RemoteStatusReady:
+		return constants.RemoteStatusReady, false
+	case constants.RemoteStatusFailed:
+		return constants.RemoteStatusFailed, false
+	}
+	if st.GetRemoteReady() {
+		return constants.RemoteStatusReady, false
+	}
+	return constants.RemoteStatusInProgress, true
 }
 
 var withStoreTx = func(ctx context.Context, fn func(*gorm.DB) error) error {
