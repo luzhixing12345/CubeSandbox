@@ -790,10 +790,17 @@ func (l *local) Init(ctx context.Context, opts *workflow.InitInfo) error {
 		}
 		if l.config.Cow.Cubestor.Enable {
 			cubestor, err := newCubestorStore(l.config)
-			if err != nil {
+			switch {
+			case err == nil:
+				l.cubestorManager = cubestor
+			case errors.Is(err, ErrCubestorNotReady):
+				// Same rollout window as startup: the backend is enabled but
+				// cube-cubestor/mount.sh has not produced cubestor.conf yet.
+				CubeLog.Warnf("cubestor storage enabled but not ready yet: %v", err)
+				l.cubestorManager = nil
+			default:
 				return fmt.Errorf("reinitialize cubestor storage: %w", err)
 			}
-			l.cubestorManager = cubestor
 		}
 		l.startS3CowInitLoop(ctx)
 	} else {

@@ -553,6 +553,65 @@ func TestNewHybridStoreRequiresOptIn(t *testing.T) {
 	}
 }
 
+// Enabling [cow.cubestor] without running cube-cubestor/mount.sh leaves no
+// cubestor.conf behind. That is the normal pre-mount window, not a
+// misconfiguration: it must surface as ErrCubestorNotReady so Cubelet keeps
+// booting and xfs/s3/jfs requests keep working.
+func TestNewCubestorStoreMissingConfigIsNotReady(t *testing.T) {
+	root := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "not-mounted", "cubestor.conf")
+	_, err = newCubestorStore(&Config{
+		DataPath: root,
+		Cow: CowInlineConfig{
+			Cubestor: CowCubestorUserConfig{
+				Enable:          true,
+				ConfigPath:      missing,
+				CubestorCLIPath: executable,
+			},
+		},
+	})
+	if !errorsIs(err, ErrCubestorNotReady) {
+		t.Fatalf("newCubestorStore error=%v, want ErrCubestorNotReady", err)
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error %q does not name the missing path %q", err, missing)
+	}
+}
+
+// A cubestor.conf that exists but cannot be read (permissions, directory in
+// place of a file) is a real misconfiguration and must not be mistaken for the
+// benign pre-mount state.
+func TestNewCubestorStoreUnreadableConfigIsFatal(t *testing.T) {
+	root := t.TempDir()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "cubestor.conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = newCubestorStore(&Config{
+		DataPath: root,
+		Cow: CowInlineConfig{
+			Cubestor: CowCubestorUserConfig{
+				Enable:          true,
+				ConfigPath:      filepath.Join(root, "cubestor.conf"),
+				CubestorCLIPath: executable,
+			},
+		},
+	})
+	if err == nil {
+		t.Fatal("newCubestorStore must fail when cubestor.conf is unreadable")
+	}
+	if errorsIs(err, ErrCubestorNotReady) {
+		t.Fatalf("unreadable config reported as not-ready: %v", err)
+	}
+}
+
 func TestNewCubestorStoreDefaultsToLocalAndMountedShared(t *testing.T) {
 	root := t.TempDir()
 	executable, err := os.Executable()

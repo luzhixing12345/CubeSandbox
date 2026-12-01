@@ -7,6 +7,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -484,12 +485,21 @@ func init() {
 			if localStorage.config.Cow.Cubestor.Enable {
 				SetSnapshotCatalogRootsFor(cow.BackendCubestor, catalogKindRoots(cow.BackendCubestor)...)
 				cubestor, err := newCubestorStore(localStorage.config)
-				if err != nil {
+				switch {
+				case err == nil:
+					localStorage.cubestorManager = cubestor
+					CubeLog.Infof("cubestor storage initialized: socket=%s local=%s shared=%s",
+						cubestor.socketPath, cubestor.localDir, cubestor.sharedDir)
+				case errors.Is(err, ErrCubestorNotReady):
+					// Enabling the backend is a two-step rollout: cubestor.conf
+					// only appears once cube-cubestor/init.sh and mount.sh have
+					// run. Until then xfs/s3/jfs must keep working, so this is a
+					// warning rather than a boot failure. cubestor requests fail
+					// with ErrCubestorNotReady; mounting restarts Cubelet.
+					CubeLog.Warnf("cubestor storage enabled but not ready yet: %v", err)
+				default:
 					return nil, fmt.Errorf("initialize cubestor storage: %w", err)
 				}
-				localStorage.cubestorManager = cubestor
-				CubeLog.Infof("cubestor storage initialized: socket=%s local=%s shared=%s",
-					cubestor.socketPath, cubestor.localDir, cubestor.sharedDir)
 			}
 			localStorage.initJFSCow(ic.Context)
 
