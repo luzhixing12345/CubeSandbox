@@ -1783,9 +1783,9 @@ start_systemd_target() {
     systemctl reset-failed cube-sandbox-jfs.service >/dev/null 2>&1 || true
   fi
 
-  # Cubestor is initialized and mounted explicitly with scripts/cube-cubestor.
+  # Cubestor is initialized and mounted explicitly with scripts/cubestor.
   # Turning the installer switch off must remove stale boot enablement.
-  if [[ "${ONE_CLICK_ENABLE_STOR}" != "1" ]]; then
+  if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" != "1" ]]; then
     systemctl disable --now cube-sandbox-cubestor.service >/dev/null 2>&1 || true
     systemctl reset-failed cube-sandbox-cubestor.service >/dev/null 2>&1 || true
   fi
@@ -2057,60 +2057,60 @@ if [[ "${ONE_CLICK_ENABLE_JFS}" == "1" && "${DEPLOY_ROLE}" != "compute" && -z "$
   die "CUBE_JFS_BUCKET is required when JuiceFS is enabled"
 fi
 # Cubestor uses an independent JuiceFS volume only as its shared layer.
-ONE_CLICK_ENABLE_STOR="${ONE_CLICK_ENABLE_STOR:-0}"
-case "${ONE_CLICK_ENABLE_STOR}" in
+ONE_CLICK_ENABLE_CUBESTOR="${ONE_CLICK_ENABLE_CUBESTOR:-0}"
+case "${ONE_CLICK_ENABLE_CUBESTOR}" in
   0|1) ;;
-  *) die "ONE_CLICK_ENABLE_STOR must be 0 or 1 (got: '${ONE_CLICK_ENABLE_STOR}')" ;;
+  *) die "ONE_CLICK_ENABLE_CUBESTOR must be 0 or 1 (got: '${ONE_CLICK_ENABLE_CUBESTOR}')" ;;
 esac
-CUBE_STOR_META_URL="${CUBE_STOR_META_URL:-}"
-CUBE_STOR_META_PASSWORD="${CUBE_STOR_META_PASSWORD:-}"
-CUBE_STOR_VOLUME_NAME="${CUBE_STOR_VOLUME_NAME:-cubestor}"
-CUBE_STOR_STORAGE="${CUBE_STOR_STORAGE:-s3}"
-CUBE_STOR_BUCKET="${CUBE_STOR_BUCKET:-}"
-CUBE_STOR_ACCESS_KEY="${CUBE_STOR_ACCESS_KEY:-}"
-CUBE_STOR_SECRET_KEY="${CUBE_STOR_SECRET_KEY:-}"
-CUBE_STOR_JFS_IMAGE="${CUBE_STOR_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
-CUBE_STOR_JFS_CONTAINER_NAME="${CUBE_STOR_JFS_CONTAINER_NAME:-cube-sandbox-stor-jfs}"
-CUBE_STOR_REMOTE_DIR="${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
-CUBE_STOR_LOCAL_DIR="${CUBE_STOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-CUBE_STOR_CACHE_DIR="${CUBE_STOR_CACHE_DIR:-/data/cubelet/stor-jfs-cache}"
-CUBE_STOR_CACHE_SIZE_MB="${CUBE_STOR_CACHE_SIZE_MB:-102400}"
-CUBE_STOR_MOUNT_OPTS="${CUBE_STOR_MOUNT_OPTS:---writeback=false}"
-CUBE_STOR_FRONTEND="${CUBE_STOR_FRONTEND:-nbd}"
-case "${CUBE_STOR_FRONTEND}" in
+CUBE_CUBESTOR_META_URL="${CUBE_CUBESTOR_META_URL:-}"
+CUBE_CUBESTOR_META_PASSWORD="${CUBE_CUBESTOR_META_PASSWORD:-}"
+CUBE_CUBESTOR_VOLUME_NAME="${CUBE_CUBESTOR_VOLUME_NAME:-cubestor}"
+CUBE_CUBESTOR_STORAGE="${CUBE_CUBESTOR_STORAGE:-s3}"
+CUBE_CUBESTOR_BUCKET="${CUBE_CUBESTOR_BUCKET:-}"
+CUBE_CUBESTOR_ACCESS_KEY="${CUBE_CUBESTOR_ACCESS_KEY:-}"
+CUBE_CUBESTOR_SECRET_KEY="${CUBE_CUBESTOR_SECRET_KEY:-}"
+CUBE_CUBESTOR_JFS_IMAGE="${CUBE_CUBESTOR_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
+CUBE_CUBESTOR_JFS_CONTAINER_NAME="${CUBE_CUBESTOR_JFS_CONTAINER_NAME:-cube-sandbox-cubestor-jfs}"
+CUBE_CUBESTOR_REMOTE_DIR="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+CUBE_CUBESTOR_LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+CUBE_CUBESTOR_CACHE_DIR="${CUBE_CUBESTOR_CACHE_DIR:-/data/cubelet/cubestor-jfs-cache}"
+CUBE_CUBESTOR_CACHE_SIZE_MB="${CUBE_CUBESTOR_CACHE_SIZE_MB:-102400}"
+CUBE_CUBESTOR_MOUNT_OPTS="${CUBE_CUBESTOR_MOUNT_OPTS:---writeback=false}"
+CUBE_CUBESTOR_FRONTEND="${CUBE_CUBESTOR_FRONTEND:-nbd}"
+case "${CUBE_CUBESTOR_FRONTEND}" in
   nbd|nvme) ;;
-  *) die "CUBE_STOR_FRONTEND must be nbd or nvme (got: '${CUBE_STOR_FRONTEND}')" ;;
+  *) die "CUBE_CUBESTOR_FRONTEND must be nbd or nvme (got: '${CUBE_CUBESTOR_FRONTEND}')" ;;
 esac
-CUBE_STOR_SOCKET_PATH="${CUBE_STOR_SOCKET_PATH:-/run/cubestor.sock}"
-CUBE_STOR_NVME_IO_QUEUES="${CUBE_STOR_NVME_IO_QUEUES:-4}"
-CUBE_STOR_CONTROL_SOCKET="${CUBE_STOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
-CUBE_STOR_CUBESTORCLI_PATH="${CUBE_STOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
-CUBE_STOR_CUBESTORD_PATH="${CUBE_STOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
-CUBE_STOR_CONFIG_PATH="${CUBE_STOR_CONFIG_PATH:-${INSTALL_PREFIX}/Cubelet/config/cubestor.conf}"
-CUBE_STOR_BLOCK_SIZE="${CUBE_STOR_BLOCK_SIZE:-1M}"
-CUBE_STOR_COMPRESS="${CUBE_STOR_COMPRESS:-lz4}"
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_META_URL}" ]]; then
+CUBE_CUBESTOR_SOCKET_PATH="${CUBE_CUBESTOR_SOCKET_PATH:-/run/cubestor.sock}"
+CUBE_CUBESTOR_NVME_IO_QUEUES="${CUBE_CUBESTOR_NVME_IO_QUEUES:-4}"
+CUBE_CUBESTOR_CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+CUBE_CUBESTOR_CUBESTORCLI_PATH="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
+CUBE_CUBESTOR_CUBESTORD_PATH="${CUBE_CUBESTOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
+CUBE_CUBESTOR_CONFIG_PATH="${CUBE_CUBESTOR_CONFIG_PATH:-${INSTALL_PREFIX}/Cubelet/config/cubestor.conf}"
+CUBE_CUBESTOR_BLOCK_SIZE="${CUBE_CUBESTOR_BLOCK_SIZE:-1M}"
+CUBE_CUBESTOR_COMPRESS="${CUBE_CUBESTOR_COMPRESS:-lz4}"
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" && -z "${CUBE_CUBESTOR_META_URL}" ]]; then
   if [[ "${DEPLOY_ROLE}" == "compute" && -n "${ONE_CLICK_CONTROL_PLANE_IP:-}" ]]; then
-    CUBE_STOR_META_URL="redis://${ONE_CLICK_CONTROL_PLANE_IP}:6381/0"
+    CUBE_CUBESTOR_META_URL="redis://${ONE_CLICK_CONTROL_PLANE_IP}:6381/0"
   elif [[ "${DEPLOY_ROLE}" != "compute" && -n "${CUBE_SANDBOX_NODE_IP:-}" ]]; then
-    CUBE_STOR_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
+    CUBE_CUBESTOR_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
   fi
 fi
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_BUCKET}" \
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" && -z "${CUBE_CUBESTOR_BUCKET}" \
       && "${DEPLOY_ROLE}" != "compute" && "${CUBE_SANDBOX_MINIO_ENABLED:-0}" == "1" \
       && -n "${CUBE_S3_ENDPOINT:-}" ]]; then
-  CUBE_STOR_BUCKET="${CUBE_S3_ENDPOINT%/}/cubestor"
+  CUBE_CUBESTOR_BUCKET="${CUBE_S3_ENDPOINT%/}/cubestor"
 fi
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_META_URL}" ]]; then
-  die "CUBE_STOR_META_URL is required when Cubestor is enabled"
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" && -z "${CUBE_CUBESTOR_META_URL}" ]]; then
+  die "CUBE_CUBESTOR_META_URL is required when Cubestor is enabled"
 fi
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -n "${CUBE_STOR_META_PASSWORD}" \
-      && "${CUBE_STOR_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
-  die "do not set both CUBE_STOR_META_PASSWORD and a password in CUBE_STOR_META_URL"
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" && -n "${CUBE_CUBESTOR_META_PASSWORD}" \
+      && "${CUBE_CUBESTOR_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
+  die "do not set both CUBE_CUBESTOR_META_PASSWORD and a password in CUBE_CUBESTOR_META_URL"
 fi
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && "${DEPLOY_ROLE}" != "compute" \
-      && -z "${CUBE_STOR_BUCKET}" ]]; then
-  die "CUBE_STOR_BUCKET is required when Cubestor is enabled"
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" && "${DEPLOY_ROLE}" != "compute" \
+      && -z "${CUBE_CUBESTOR_BUCKET}" ]]; then
+  die "CUBE_CUBESTOR_BUCKET is required when Cubestor is enabled"
 fi
 RCOW_WAL_MB="${RCOW_WAL_MB:-32768}"
 RCOW_JOURNAL_MB="${RCOW_JOURNAL_MB:-1024}"
@@ -2339,13 +2339,13 @@ fi
 
 cubestor_payload="${INSTALL_PREFIX}/cubestor"
 # The bundler always ships the Cubestor payload, and the documented post-install
-# workflow flips ONE_CLICK_ENABLE_STOR=1 in .one-click.env and then runs
-# scripts/cube-cubestor/{init,mount}.sh, which expect these absolute paths. So
+# workflow flips ONE_CLICK_ENABLE_CUBESTOR=1 in .one-click.env and then runs
+# scripts/cubestor/{init,mount}.sh, which expect these absolute paths. So
 # stage the binaries whenever the payload is present instead of keying that on
 # the installer-time toggle -- otherwise flipping the switch after install
 # fails with "cubestorcli is not executable: /usr/local/bin/cubestorcli".
 # The toggle keeps its other meanings: enabling the unit at boot and patching
-# Cubelet's [cow.cubestor] config (see scripts/systemd/cube-cubestor-mount.sh).
+# Cubelet's [cow.cubestor] config (see scripts/systemd/cubestor-mount.sh).
 if [[ -d "${cubestor_payload}" ]]; then
   ensure_dir "${cubestor_payload}"
   ensure_file "${cubestor_payload}/bin/cubestorcli"
@@ -2369,8 +2369,8 @@ if [[ -d "${cubestor_payload}" ]]; then
       die "Cubestor artifact has unresolved shared libraries: ${cubestor_binary}"
     fi
   done
-elif [[ "${ONE_CLICK_ENABLE_STOR}" == "1" ]]; then
-  die "ONE_CLICK_ENABLE_STOR=1 but the release bundle has no cubestor payload at ${cubestor_payload}"
+elif [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" ]]; then
+  die "ONE_CLICK_ENABLE_CUBESTOR=1 but the release bundle has no cubestor payload at ${cubestor_payload}"
 fi
 
 select_installed_kernel_vmlinux
@@ -2393,8 +2393,8 @@ mkdir -p \
   /data/cube-shared \
   /data/cube-shared/volume \
   /data/shared
-if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" ]]; then
-  mkdir -p "${CUBE_STOR_LOCAL_DIR}"
+if [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" ]]; then
+  mkdir -p "${CUBE_CUBESTOR_LOCAL_DIR}"
 fi
 
 # CubeS3lvol (s3lvol): per-machine WAL image. The package never ships it --
@@ -2595,33 +2595,33 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_CACHE_SIZE_MB" "${CUBE_JFS_CACHE_S
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_MOUNT_OPTS" "${CUBE_JFS_MOUNT_OPTS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_BLOCK_SIZE" "${CUBE_JFS_BLOCK_SIZE}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_COMPRESS" "${CUBE_JFS_COMPRESS}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "ONE_CLICK_ENABLE_STOR" "${ONE_CLICK_ENABLE_STOR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_META_URL" "${CUBE_STOR_META_URL}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_META_PASSWORD" "${CUBE_STOR_META_PASSWORD}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_VOLUME_NAME" "${CUBE_STOR_VOLUME_NAME}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_STORAGE" "${CUBE_STOR_STORAGE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_BUCKET" "${CUBE_STOR_BUCKET}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_ACCESS_KEY" "${CUBE_STOR_ACCESS_KEY}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_SECRET_KEY" "${CUBE_STOR_SECRET_KEY}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_JFS_IMAGE" "${CUBE_STOR_JFS_IMAGE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_JFS_CONTAINER_NAME" "${CUBE_STOR_JFS_CONTAINER_NAME}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_REMOTE_DIR" "${CUBE_STOR_REMOTE_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_LOCAL_DIR" "${CUBE_STOR_LOCAL_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CACHE_DIR" "${CUBE_STOR_CACHE_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CACHE_SIZE_MB" "${CUBE_STOR_CACHE_SIZE_MB}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_MOUNT_OPTS" "${CUBE_STOR_MOUNT_OPTS}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_FRONTEND" "${CUBE_STOR_FRONTEND}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_NVME_IO_QUEUES" "${CUBE_STOR_NVME_IO_QUEUES}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CONTROL_SOCKET" "${CUBE_STOR_CONTROL_SOCKET}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTORCLI_PATH" "${CUBE_STOR_CUBESTORCLI_PATH}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTORD_PATH" "${CUBE_STOR_CUBESTORD_PATH}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CONFIG_PATH" "${CUBE_STOR_CONFIG_PATH}"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_NBDKIT_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTOR_PLUGIN_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTOR_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_OVERLAY_PLUGIN_PATH"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_BLOCK_SIZE" "${CUBE_STOR_BLOCK_SIZE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_COMPRESS" "${CUBE_STOR_COMPRESS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "ONE_CLICK_ENABLE_CUBESTOR" "${ONE_CLICK_ENABLE_CUBESTOR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_META_URL" "${CUBE_CUBESTOR_META_URL}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_META_PASSWORD" "${CUBE_CUBESTOR_META_PASSWORD}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_VOLUME_NAME" "${CUBE_CUBESTOR_VOLUME_NAME}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_STORAGE" "${CUBE_CUBESTOR_STORAGE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_BUCKET" "${CUBE_CUBESTOR_BUCKET}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_ACCESS_KEY" "${CUBE_CUBESTOR_ACCESS_KEY}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_SECRET_KEY" "${CUBE_CUBESTOR_SECRET_KEY}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_IMAGE" "${CUBE_CUBESTOR_JFS_IMAGE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_CONTAINER_NAME" "${CUBE_CUBESTOR_JFS_CONTAINER_NAME}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_REMOTE_DIR" "${CUBE_CUBESTOR_REMOTE_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_DIR" "${CUBE_CUBESTOR_LOCAL_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CACHE_DIR" "${CUBE_CUBESTOR_CACHE_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CACHE_SIZE_MB" "${CUBE_CUBESTOR_CACHE_SIZE_MB}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_MOUNT_OPTS" "${CUBE_CUBESTOR_MOUNT_OPTS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_FRONTEND" "${CUBE_CUBESTOR_FRONTEND}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NVME_IO_QUEUES" "${CUBE_CUBESTOR_NVME_IO_QUEUES}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONTROL_SOCKET" "${CUBE_CUBESTOR_CONTROL_SOCKET}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORCLI_PATH" "${CUBE_CUBESTOR_CUBESTORCLI_PATH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_PATH" "${CUBE_CUBESTOR_CUBESTORD_PATH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONFIG_PATH" "${CUBE_CUBESTOR_CONFIG_PATH}"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBDKIT_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTOR_PLUGIN_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTOR_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_OVERLAY_PLUGIN_PATH"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_BLOCK_SIZE" "${CUBE_CUBESTOR_BLOCK_SIZE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_COMPRESS" "${CUBE_CUBESTOR_COMPRESS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_S3LVOL_BUCKET" "${CUBE_S3LVOL_BUCKET}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_OPS_S3_BUCKET" "${CUBE_OPS_S3_BUCKET:-cube-ops}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_ARTIFACT_STORE_BACKEND" "${CUBE_ARTIFACT_STORE_BACKEND:-s3}"

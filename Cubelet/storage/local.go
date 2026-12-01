@@ -795,7 +795,7 @@ func (l *local) Init(ctx context.Context, opts *workflow.InitInfo) error {
 				l.cubestorManager = cubestor
 			case errors.Is(err, ErrCubestorNotReady):
 				// Same rollout window as startup: the backend is enabled but
-				// cube-cubestor/mount.sh has not produced cubestor.conf yet.
+				// cubestor/mount.sh has not produced cubestor.conf yet.
 				CubeLog.Warnf("cubestor storage enabled but not ready yet: %v", err)
 				l.cubestorManager = nil
 			default:

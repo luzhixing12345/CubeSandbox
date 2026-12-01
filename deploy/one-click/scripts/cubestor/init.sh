@@ -7,8 +7,8 @@ set -euo pipefail
 PREFIX="${CUBE_INSTALL_PREFIX:-/usr/local/services/cubetoolbox}"
 ENV_FILE="${PREFIX}/.one-click.env"
 
-log() { printf '[cube-cubestor-init] %s\n' "$*"; }
-die() { printf '[cube-cubestor-init] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[cubestor-init] %s\n' "$*"; }
+die() { printf '[cubestor-init] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$(id -u)" -eq 0 ]] || die "run as root"
 [[ -f "${ENV_FILE}" ]] || die "missing ${ENV_FILE}"
 set -a
@@ -16,16 +16,16 @@ set -a
 source "${ENV_FILE}"
 set +a
 [[ "${ONE_CLICK_DEPLOY_ROLE:-control}" != "compute" ]] || die "run this script on the control node"
-[[ "${ONE_CLICK_ENABLE_STOR:-0}" == "1" ]] || die "set ONE_CLICK_ENABLE_STOR=1 in ${ENV_FILE}"
+[[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]] || die "set ONE_CLICK_ENABLE_CUBESTOR=1 in ${ENV_FILE}"
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 
-if [[ -z "${CUBE_STOR_META_URL:-}" && -n "${CUBE_SANDBOX_NODE_IP:-}" ]]; then
-  CUBE_STOR_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
+if [[ -z "${CUBE_CUBESTOR_META_URL:-}" && -n "${CUBE_SANDBOX_NODE_IP:-}" ]]; then
+  CUBE_CUBESTOR_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
   log "using metadata URL derived from CUBE_SANDBOX_NODE_IP"
 fi
-if [[ -z "${CUBE_STOR_BUCKET:-}" && "${CUBE_SANDBOX_MINIO_ENABLED:-0}" == "1" \
+if [[ -z "${CUBE_CUBESTOR_BUCKET:-}" && "${CUBE_SANDBOX_MINIO_ENABLED:-0}" == "1" \
     && -n "${CUBE_S3_ENDPOINT:-}" ]]; then
-  CUBE_STOR_BUCKET="${CUBE_S3_ENDPOINT%/}/cubestor"
+  CUBE_CUBESTOR_BUCKET="${CUBE_S3_ENDPOINT%/}/cubestor"
   log "using bucket derived from bundled MinIO endpoint"
 fi
 
@@ -37,8 +37,8 @@ start_local_redis_if_configured() {
     redis_host="${BASH_REMATCH[2]}"
     redis_port="${BASH_REMATCH[3]}"
   elif [[ "${meta_url}" =~ ^redis://([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+):([0-9]+)/[0-9]+$ \
-      && -n "${CUBE_STOR_META_PASSWORD:-}" ]]; then
-    redis_password="${CUBE_STOR_META_PASSWORD}"
+      && -n "${CUBE_CUBESTOR_META_PASSWORD:-}" ]]; then
+    redis_password="${CUBE_CUBESTOR_META_PASSWORD}"
     redis_host="${BASH_REMATCH[1]}"
     redis_port="${BASH_REMATCH[2]}"
   else
@@ -47,8 +47,8 @@ start_local_redis_if_configured() {
   ip -o -4 addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 |
     grep -qxF "${redis_host}" || return 0
 
-  local container="cube-sandbox-stor-redis"
-  local volume="cube-sandbox-stor-redis-data"
+  local container="cube-sandbox-cubestor-redis"
+  local volume="cube-sandbox-cubestor-redis-data"
   local image="${CUBE_SANDBOX_REDIS_IMAGE:-cube-sandbox-image.tencentcloudcr.com/opensource/redis:7-alpine}"
   docker volume create "${volume}" >/dev/null
   if docker container inspect "${container}" >/dev/null 2>&1; then
@@ -71,32 +71,32 @@ start_local_redis_if_configured() {
 
 image_int="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
 image_cn="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
-if [[ -n "${CUBE_STOR_JFS_IMAGE:-}" ]]; then
-  image="${CUBE_STOR_JFS_IMAGE}"
+if [[ -n "${CUBE_CUBESTOR_JFS_IMAGE:-}" ]]; then
+  image="${CUBE_CUBESTOR_JFS_IMAGE}"
 elif [[ "${MIRROR:-}" == "cn" ]]; then
   image="${image_cn}"
 else
   image="${image_int}"
 fi
-name="${CUBE_STOR_VOLUME_NAME:-cubestor}"
-storage="${CUBE_STOR_STORAGE:-s3}"
-bucket="${CUBE_STOR_BUCKET:-}"
-access_key="${CUBE_STOR_ACCESS_KEY:-${CUBE_S3_ACCESS_KEY_ID:-}}"
-secret_key="${CUBE_STOR_SECRET_KEY:-${CUBE_S3_SECRET_ACCESS_KEY:-}}"
-: "${CUBE_STOR_META_URL:?set CUBE_STOR_META_URL in ${ENV_FILE}}"
-if [[ -n "${CUBE_STOR_META_PASSWORD:-}" \
-   && "${CUBE_STOR_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
-  die "do not set both CUBE_STOR_META_PASSWORD and a password in CUBE_STOR_META_URL"
+name="${CUBE_CUBESTOR_VOLUME_NAME:-cubestor}"
+storage="${CUBE_CUBESTOR_STORAGE:-s3}"
+bucket="${CUBE_CUBESTOR_BUCKET:-}"
+access_key="${CUBE_CUBESTOR_ACCESS_KEY:-${CUBE_S3_ACCESS_KEY_ID:-}}"
+secret_key="${CUBE_CUBESTOR_SECRET_KEY:-${CUBE_S3_SECRET_ACCESS_KEY:-}}"
+: "${CUBE_CUBESTOR_META_URL:?set CUBE_CUBESTOR_META_URL in ${ENV_FILE}}"
+if [[ -n "${CUBE_CUBESTOR_META_PASSWORD:-}" \
+   && "${CUBE_CUBESTOR_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
+  die "do not set both CUBE_CUBESTOR_META_PASSWORD and a password in CUBE_CUBESTOR_META_URL"
 fi
-[[ -n "${bucket}" ]] || die "set CUBE_STOR_BUCKET in ${ENV_FILE}"
+[[ -n "${bucket}" ]] || die "set CUBE_CUBESTOR_BUCKET in ${ENV_FILE}"
 if [[ -n "${access_key}" && -z "${secret_key}" ]] || [[ -z "${access_key}" && -n "${secret_key}" ]]; then
   die "object-storage access key and secret key must be set together"
 fi
 
-start_local_redis_if_configured "${CUBE_STOR_META_URL}"
+start_local_redis_if_configured "${CUBE_CUBESTOR_META_URL}"
 meta_env_args=()
-if [[ -n "${CUBE_STOR_META_PASSWORD:-}" ]]; then
-  export META_PASSWORD="${CUBE_STOR_META_PASSWORD}"
+if [[ -n "${CUBE_CUBESTOR_META_PASSWORD:-}" ]]; then
+  export META_PASSWORD="${CUBE_CUBESTOR_META_PASSWORD}"
   meta_env_args+=(--env META_PASSWORD)
 fi
 log "initializing Cubestor JuiceFS volume ${name} when absent"
@@ -106,9 +106,9 @@ docker run --rm --env ACCESS_KEY --env SECRET_KEY "${meta_env_args[@]}" \
   --no-update \
   --storage "${storage}" \
   --bucket "${bucket}" \
-  --block-size "${CUBE_STOR_BLOCK_SIZE:-1M}" \
-  --compress "${CUBE_STOR_COMPRESS:-lz4}" \
-  "${CUBE_STOR_META_URL}" "${name}"
+  --block-size "${CUBE_CUBESTOR_BLOCK_SIZE:-1M}" \
+  --compress "${CUBE_CUBESTOR_COMPRESS:-lz4}" \
+  "${CUBE_CUBESTOR_META_URL}" "${name}"
 docker run --rm "${meta_env_args[@]}" --entrypoint juicefs "${image}" \
-  status "${CUBE_STOR_META_URL}" >/dev/null
+  status "${CUBE_CUBESTOR_META_URL}" >/dev/null
 log "Cubestor JuiceFS volume is ready"

@@ -8,8 +8,8 @@ PREFIX="${CUBE_INSTALL_PREFIX:-/usr/local/services/cubetoolbox}"
 ENV_FILE="${PREFIX}/.one-click.env"
 CUBELET_CONFIG="${PREFIX}/Cubelet/config/config.toml"
 
-log() { printf '[cube-cubestor-mount] %s\n' "$*"; }
-die() { printf '[cube-cubestor-mount] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[cubestor-mount] %s\n' "$*"; }
+die() { printf '[cubestor-mount] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$(id -u)" -eq 0 ]] || die "run as root"
 [[ -f "${ENV_FILE}" ]] || die "missing ${ENV_FILE}"
 [[ -f "${CUBELET_CONFIG}" ]] || die "missing ${CUBELET_CONFIG}"
@@ -21,14 +21,14 @@ set +a
 action="${1:-mount}"
 case "${action}" in mount|unmount) ;; *) die "usage: $0 [mount|unmount]" ;; esac
 
-local_dir="${CUBE_STOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-remote_dir="${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 # Readiness is the cubestord control endpoint written into cubestor.conf
 # (control-socket), not a data-plane socket. Cubelet reads the same value from
 # that file, so config_path there is what actually matters.
-socket_path="${CUBE_STOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
-cubestorcli_path="${CUBE_STOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
-cubestor_conf="${CUBE_STOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.conf}"
+socket_path="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+cubestorcli_path="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
+cubestor_conf="${CUBE_CUBESTOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.conf}"
 
 patch_cubelet_cubestor() {
   local enabled="$1"
@@ -93,8 +93,8 @@ if [[ "${action}" == "unmount" ]]; then
   exit 0
 fi
 
-[[ "${ONE_CLICK_ENABLE_STOR:-0}" == "1" ]] \
-  || die "set ONE_CLICK_ENABLE_STOR=1 in ${ENV_FILE}"
+[[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]] \
+  || die "set ONE_CLICK_ENABLE_CUBESTOR=1 in ${ENV_FILE}"
 [[ -x "${cubestorcli_path}" ]] || die "cubestorcli is not executable: ${cubestorcli_path}"
 mkdir -p "${local_dir}" "${remote_dir}"
 patch_cubelet_cubestor true

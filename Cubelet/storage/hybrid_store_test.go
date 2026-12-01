@@ -553,7 +553,7 @@ func TestNewHybridStoreRequiresOptIn(t *testing.T) {
 	}
 }
 
-// Enabling [cow.cubestor] without running cube-cubestor/mount.sh leaves no
+// Enabling [cow.cubestor] without running cubestor/mount.sh leaves no
 // cubestor.conf behind. That is the normal pre-mount window, not a
 // misconfiguration: it must surface as ErrCubestorNotReady so Cubelet keeps
 // booting and xfs/s3/jfs requests keep working.

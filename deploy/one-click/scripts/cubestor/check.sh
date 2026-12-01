@@ -7,8 +7,8 @@ set -euo pipefail
 PREFIX="${CUBE_INSTALL_PREFIX:-/usr/local/services/cubetoolbox}"
 ENV_FILE="${PREFIX}/.one-click.env"
 
-log() { printf '[cube-cubestor-check] %s\n' "$*"; }
-die() { printf '[cube-cubestor-check] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[cubestor-check] %s\n' "$*"; }
+die() { printf '[cubestor-check] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$(id -u)" -eq 0 ]] || die "run as root"
 [[ -f "${ENV_FILE}" ]] || die "missing ${ENV_FILE}"
 set -a
@@ -16,17 +16,17 @@ set -a
 source "${ENV_FILE}"
 set +a
 
-local_dir="${CUBE_STOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-remote_dir="${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
-frontend="${CUBE_STOR_FRONTEND:-nbd}"
-control_socket="${CUBE_STOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
-cubestorcli="${CUBE_STOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
+local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+frontend="${CUBE_CUBESTOR_FRONTEND:-nbd}"
+control_socket="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+cubestorcli="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 # cubestord and cubestorcli share this config: it supplies the frontend,
 # endpoint, and both directories, so each command below only names the
 # operation and object.
-cubestor_conf="${CUBE_STOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.conf}"
+cubestor_conf="${CUBE_CUBESTOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.conf}"
 [[ -f "${cubestor_conf}" ]] || die "missing cubestor config ${cubestor_conf}"
-name=".cube-cubestor-check-$$"
+name=".cubestor-check-$$"
 device=""
 
 cli() { "${cubestorcli}" -c "${cubestor_conf}" "$@"; }
@@ -38,8 +38,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[[ "${ONE_CLICK_ENABLE_STOR:-0}" == "1" ]] \
-  || die "ONE_CLICK_ENABLE_STOR is not enabled"
+[[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]] \
+  || die "ONE_CLICK_ENABLE_CUBESTOR is not enabled"
 systemctl is-active --quiet cube-sandbox-cubestor.service \
   || die "cube-sandbox-cubestor.service is not active"
 findmnt -rn -T "${remote_dir}" -o FSTYPE | grep -qx 'fuse.juicefs' \

@@ -243,7 +243,7 @@ write_cubelet_jfs_config() {
 
 # write_cubelet_cubestor_config CONFIG_PATH LOCAL_DIR SHARED_DIR CLI_PATH SOCKET_PATH [0|1] [CONFIG_FILE]
 # Keep [cow.cubestor] aligned with the installed layout and the one-click switch.
-# scripts/systemd/cube-cubestor-mount.sh configures cubestor too, but a package upgrade replaces
+# scripts/systemd/cubestor-mount.sh configures cubestor too, but a package upgrade replaces
 # config.toml wholesale, so every Cubelet start must re-apply the desired state
 # from .one-click.env exactly like cow.jfs does. An empty SHARED_DIR is left
 # empty on purpose: Cubelet then resolves <data_path>/cubestor/remote itself.

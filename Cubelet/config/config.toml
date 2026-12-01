@@ -181,13 +181,16 @@ dynamic_config_path = "/usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.
 
     [plugins."io.cubelet.internal.v1.storage".cow.cubestor]
     # cubestord local-overlay backend over a shared POSIX directory. Enable
-    # explicitly after starting cubestord on socket_path.
+    # explicitly once cubestor/init.sh and cubestor/mount.sh have run; Cubelet
+    # starts without this backend and reports it as not-ready until then.
     enable = false
-    # Shared by cubestord and cubestorcli: socket, local-dir and shared-dir live
-    # here, so Cubelet's CLI calls only name the operation and the object.
+    # Shared by cubestord and cubestorcli: endpoint, local-dir and shared-dir
+    # live here, so Cubelet's CLI calls only name the operation and the object.
     config_path = "/usr/local/services/cubetoolbox/Cubelet/config/cubestor.conf"
     cubestorcli_path = "/usr/local/bin/cubestorcli"
-    socket_path = "/run/cubestor.sock"
+    # Fallback used only when config_path is empty or unset; when cubestor.conf
+    # is readable its control-socket wins.
+    socket_path = "/run/cubestord.ctl"
     local_dir = "/data/cubelet/storage/cubestor/local"
     # Empty uses <data_path>/cubestor/remote. This path is independent of the
     # existing cow.jfs backend and must itself be a JuiceFS mount rather than

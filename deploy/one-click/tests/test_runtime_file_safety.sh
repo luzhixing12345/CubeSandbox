@@ -1213,20 +1213,20 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestorcli'
   assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestord"'
   assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestorcli"'
-  assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cube-cubestor"'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cubestor"'
   assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli'
   assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord'
-  # The documented workflow flips ONE_CLICK_ENABLE_STOR=1 *after* install, so
+  # The documented workflow flips ONE_CLICK_ENABLE_CUBESTOR=1 *after* install, so
   # the binaries must be staged whenever the payload exists, not only when the
   # installer-time toggle is already on.
   assert_contains "${install_sh}" 'if [[ -d "${cubestor_payload}" ]]; then'
-  assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_STOR=1 but the release bundle has no cubestor payload'
+  assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_CUBESTOR=1 but the release bundle has no cubestor payload'
   # The remote dir is bind-mounted onto itself, so findmnt -T returns the
   # underlying XFS mount plus the JuiceFS entries: the readiness probe must
   # match a line, not compare the whole output.
-  assert_contains "${install_sh}" 'CUBE_STOR_MOUNT_OPTS="${CUBE_STOR_MOUNT_OPTS:---writeback=false}"'
-  assert_contains "${env_example}" 'CUBE_STOR_MOUNT_OPTS=--writeback=false'
-  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cube-cubestor-mount.sh" 'Cubestor requires JuiceFS writeback disabled'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_MOUNT_OPTS="${CUBE_CUBESTOR_MOUNT_OPTS:---writeback=false}"'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_MOUNT_OPTS=--writeback=false'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'Cubestor requires JuiceFS writeback disabled'
   local cubestor_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-cubestor.service"
   assert_contains "${cubestor_unit}" 'grep -qx "fuse.juicefs"'
   assert_not_contains "${cubestor_unit}" 'test "$(findmnt'
@@ -1238,14 +1238,14 @@ test_cubestor_release_and_runtime_wiring() {
   assert_not_contains "${cubestor_unit}" '"${ready}"'
   assert_contains "${ONE_CLICK_DIR}/scripts/one-click/uninstall.sh" '/usr/local/bin/cubestorcli'
   assert_contains "${env_example}" 'CUBE_JFS_MOUNT_PATH=/data/cubelet/storage/jfs'
-  assert_contains "${env_example}" 'CUBE_STOR_LOCAL_DIR=/data/cubelet/storage/cubestor/local'
-  assert_contains "${env_example}" 'CUBE_STOR_REMOTE_DIR=/data/cubelet/storage/cubestor/remote'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_DIR=/data/cubelet/storage/cubestor/local'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_REMOTE_DIR=/data/cubelet/storage/cubestor/remote'
   # An upgrade replaces config.toml, so Cubelet's own start path must re-apply
   # cow.cubestor from .one-click.env; otherwise a working Cubestor backend silently
   # comes back disabled ("cubestor storage is not configured").
   assert_contains "${cubelet_config}" 'write_cubelet_cubestor_config()'
   assert_contains "${cubelet_start}" 'write_cubelet_cubestor_config'
-  assert_contains "${cubelet_start}" '${ONE_CLICK_ENABLE_STOR:-0}'
+  assert_contains "${cubelet_start}" '${ONE_CLICK_ENABLE_CUBESTOR:-0}'
   # The MinIO unit must create the artifact bucket: no blobstore call site
   # enables create_bucket, so a missing bucket only surfaces after an ext4 build.
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 's3_bucket.py'

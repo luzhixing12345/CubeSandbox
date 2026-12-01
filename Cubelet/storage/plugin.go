@@ -492,7 +492,7 @@ func init() {
 						cubestor.socketPath, cubestor.localDir, cubestor.sharedDir)
 				case errors.Is(err, ErrCubestorNotReady):
 					// Enabling the backend is a two-step rollout: cubestor.conf
-					// only appears once cube-cubestor/init.sh and mount.sh have
+					// only appears once cubestor/init.sh and mount.sh have
 					// run. Until then xfs/s3/jfs must keep working, so this is a
 					// warning rather than a boot failure. cubestor requests fail
 					// with ErrCubestorNotReady; mounting restarts Cubelet.

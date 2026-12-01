@@ -30,15 +30,15 @@ write_cubelet_jfs_config \
   "${ONE_CLICK_ENABLE_JFS:-0}"
 # Re-apply the Cubestor desired state on every start: a package upgrade replaces
 # config.toml, which would otherwise silently disable a working Cubestor backend.
-# The unit itself still enables the mount explicitly (scripts/cube-cubestor).
+# The unit itself still enables the mount explicitly (scripts/cubestor).
 write_cubelet_cubestor_config \
   "${CUBELET_CONFIG}" \
-  "${CUBE_STOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}" \
-  "${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" \
-  "${CUBE_STOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}" \
-  "${CUBE_STOR_SOCKET_PATH:-/run/cubestor.sock}" \
-  "${ONE_CLICK_ENABLE_STOR:-0}" \
-  "${CUBE_STOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}"
+  "${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}" \
+  "${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" \
+  "${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}" \
+  "${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}" \
+  "${ONE_CLICK_ENABLE_CUBESTOR:-0}" \
+  "${CUBE_CUBESTOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}"
 mkdir -p \
   "${TOOLBOX_ROOT}/cube-vs/network" \
   "${TOOLBOX_ROOT}/cube-snapshot" \

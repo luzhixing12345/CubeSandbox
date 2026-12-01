@@ -42,22 +42,22 @@ vim /usr/local/services/cubetoolbox/.one-click.env
 
 > 默认内置 Redis / MinIO 仅适用于快速体验；生产环境请参考下文[更换存储](#更换存储)接入外部高可用元数据引擎与对象存储。
 
-1. 在控制节点的配置文件中设置 `ONE_CLICK_ENABLE_STOR=1`：
+1. 在控制节点的配置文件中设置 `ONE_CLICK_ENABLE_CUBESTOR=1`：
 
 ```bash
-ONE_CLICK_ENABLE_STOR=1
+ONE_CLICK_ENABLE_CUBESTOR=1
 ```
 
 2. 在控制节点初始化 Cubestor 专用 JuiceFS 卷（**全集群只需执行一次**）：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/init.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/init.sh
 ```
 
 3. 在控制节点挂载共享目录并启动 `cubestord`：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh
 ```
 
 `mount.sh` 会自动完成以下动作：
@@ -67,16 +67,16 @@ sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh
 
 ### 计算节点初始化
 
-1. 编辑计算节点的 `/usr/local/services/cubetoolbox/.one-click.env`，设置 `ONE_CLICK_ENABLE_STOR=1`（若使用了外部存储，请保持 `CUBE_STOR_META_URL`、`CUBE_STOR_BUCKET` 等参数与控制节点一致）：
+1. 编辑计算节点的 `/usr/local/services/cubetoolbox/.one-click.env`，设置 `ONE_CLICK_ENABLE_CUBESTOR=1`（若使用了外部存储，请保持 `CUBE_CUBESTOR_META_URL`、`CUBE_CUBESTOR_BUCKET` 等参数与控制节点一致）：
 
 ```bash
-ONE_CLICK_ENABLE_STOR=1
+ONE_CLICK_ENABLE_CUBESTOR=1
 ```
 
 2. 在每台计算节点执行挂载与启动（**不要在计算节点执行 `init.sh`**）：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh
 ```
 
 ### 节点检查与验证
@@ -84,18 +84,18 @@ sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh
 在控制节点和每台计算节点上执行检查脚本：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/check.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/check.sh
 ```
 
 该脚本会依次校验 `cube-sandbox-cubestor.service` 状态、JuiceFS 挂载、本地数据盘、控制通道，并实际创建一个 4 MiB 临时卷跑完“建卷 → 挂载块设备 → 写入校验 → flush → 卸载 → 清理”全流程。正常输出类似：
 
 ```text
-[cube-cubestor-check] JuiceFS mount:    /data/cubelet/storage/cubestor/remote
-[cube-cubestor-check] local disk:       /data/cubelet/storage/cubestor/local
-[cube-cubestor-check] cubestor frontend:nvme
-[cube-cubestor-check] cubestor control: /run/cubestord.ctl
-[cube-cubestor-check] cubestor config:  /usr/local/services/cubetoolbox/Cubelet/config/cubestor.conf
-[cube-cubestor-check] end-to-end nvme create/write/read/flush/detach passed
+[cubestor-check] JuiceFS mount:    /data/cubelet/storage/cubestor/remote
+[cubestor-check] local disk:       /data/cubelet/storage/cubestor/local
+[cubestor-check] cubestor frontend:nvme
+[cubestor-check] cubestor control: /run/cubestord.ctl
+[cubestor-check] cubestor config:  /usr/local/services/cubetoolbox/Cubelet/config/cubestor.conf
+[cubestor-check] end-to-end nvme create/write/read/flush/detach passed
 ```
 
 检查通过后，创建模板时指定 `--backend cubestor` 即可使用 Cubestor 后端（已有 `xfs` / `jfs` 模板不会自动转换）：
@@ -114,18 +114,18 @@ cubemastercli tpl create-from-image \
 在控制节点和所有计算节点的 `.one-click.env` 中配置外部对象存储参数：
 
 ```bash
-ONE_CLICK_ENABLE_STOR=1
-CUBE_STOR_VOLUME_NAME="cubestor"
+ONE_CLICK_ENABLE_CUBESTOR=1
+CUBE_CUBESTOR_VOLUME_NAME="cubestor"
 
 # 可继续使用控制节点 6381 独立 Redis，或改为外部 Redis 地址（新卷需使用空库）
-CUBE_STOR_META_URL="redis://<redis-host>:6381/0"
-CUBE_STOR_META_PASSWORD="<redis-password>"
+CUBE_CUBESTOR_META_URL="redis://<redis-host>:6381/0"
+CUBE_CUBESTOR_META_PASSWORD="<redis-password>"
 
 # 以腾讯云 COS 为例
-CUBE_STOR_STORAGE="cos"
-CUBE_STOR_BUCKET="https://<bucket>-<appid>.cos.<region>.myqcloud.com"
-CUBE_STOR_ACCESS_KEY="<COS-SecretId>"
-CUBE_STOR_SECRET_KEY="<COS-SecretKey>"
+CUBE_CUBESTOR_STORAGE="cos"
+CUBE_CUBESTOR_BUCKET="https://<bucket>-<appid>.cos.<region>.myqcloud.com"
+CUBE_CUBESTOR_ACCESS_KEY="<COS-SecretId>"
+CUBE_CUBESTOR_SECRET_KEY="<COS-SecretKey>"
 ```
 
 随后按[控制节点初始化](#控制节点初始化)与[计算节点初始化](#计算节点初始化)流程执行 `init.sh`（仅控制节点）与 `mount.sh`（所有节点）。
@@ -134,26 +134,26 @@ CUBE_STOR_SECRET_KEY="<COS-SecretKey>"
 
 #### 使用外部元数据引擎
 
-生产环境建议使用高可用 Redis 集群，或 JuiceFS 支持的 MySQL / PostgreSQL / TiKV 等元数据引擎。修改所有节点的 `CUBE_STOR_META_URL` 与 `CUBE_STOR_META_PASSWORD`：
+生产环境建议使用高可用 Redis 集群，或 JuiceFS 支持的 MySQL / PostgreSQL / TiKV 等元数据引擎。修改所有节点的 `CUBE_CUBESTOR_META_URL` 与 `CUBE_CUBESTOR_META_PASSWORD`：
 
 ```bash
-CUBE_STOR_META_URL="mysql://user:@(10.0.0.20:3306)/cubestor"
-CUBE_STOR_META_PASSWORD="<password>"
+CUBE_CUBESTOR_META_URL="mysql://user:@(10.0.0.20:3306)/cubestor"
+CUBE_CUBESTOR_META_PASSWORD="<password>"
 ```
 
-注意：**不要同时在 URL 中内嵌密码又设置 `CUBE_STOR_META_PASSWORD`**，初始化脚本会直接报错拒绝。
+注意：**不要同时在 URL 中内嵌密码又设置 `CUBE_CUBESTOR_META_PASSWORD`**，初始化脚本会直接报错拒绝。
 
 ## 节点变更
 
 ### 新增节点
 
 1. 按正常流程安装并加入新的 Cube 计算节点；
-2. 在新节点的 `.one-click.env` 中写入 `ONE_CLICK_ENABLE_STOR=1` 及与集群一致的 `CUBE_STOR_*` 参数；
+2. 在新节点的 `.one-click.env` 中写入 `ONE_CLICK_ENABLE_CUBESTOR=1` 及与集群一致的 `CUBE_CUBESTOR_*` 参数；
 3. 在新节点执行：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/check.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/check.sh
 ```
 
 > 新增节点只需执行 `mount.sh`，**不要再次执行 `init.sh`**。
@@ -163,7 +163,7 @@ sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/check.sh
 先按[节点相关操作](/zh/guide/node-operations)隔离节点并清空该节点上的所有 Cubestor 沙箱，然后在待下线节点执行：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/cube-cubestor/mount.sh unmount
+sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh unmount
 ```
 
 该命令会关闭 Cubelet 的 Cubestor 开关、重启 Cubelet 并停止 `cube-sandbox-cubestor.service`，**不会删除本地或共享层中已有的数据**。确认节点清空后，再在控制节点执行 `cubeopscli node delete <node-id>`。
@@ -174,14 +174,14 @@ Cubestor 相关配置分为两层：
 1. **one-click 环境变量（`.one-click.env`）**：控制 JuiceFS 挂载与服务生成参数；
 2. **Cubestor 配置文件（`cubestor.conf`）**：`cubestord` 与 `cubestorcli` 共用同一份 INI 配置，默认路径为 `/usr/local/services/cubetoolbox/Cubelet/config/cubestor.conf`。
 
-> 在 one-click 模式下，`cube-cubestor-mount.sh` 每次启动 `cube-sandbox-cubestor.service` 时都会根据 `.one-click.env` 重新生成 `cubestor.conf`。修改运行中节点的配置后需要排空节点并重启 `cube-sandbox-cubestor.service`。
+> 在 one-click 模式下，`cubestor-mount.sh` 每次启动 `cube-sandbox-cubestor.service` 时都会根据 `.one-click.env` 重新生成 `cubestor.conf`。修改运行中节点的配置后需要排空节点并重启 `cube-sandbox-cubestor.service`。
 
 ### 目录布局
 
 ```text
 /data/cubelet/storage/cubestor/
-├── local/                    # 本地可写层（CUBE_STOR_LOCAL_DIR）
-├── remote/                   # 共享层 JuiceFS 挂载点（CUBE_STOR_REMOTE_DIR）
+├── local/                    # 本地可写层（CUBE_CUBESTOR_LOCAL_DIR）
+├── remote/                   # 共享层 JuiceFS 挂载点（CUBE_CUBESTOR_REMOTE_DIR）
 │   ├── snapshots/<id>/       # 模板与快照的元数据、guest 规格、VM 状态
 │   ├── pause-snapshots/<id>/ # 暂停包
 │   └── <name>                # 卷镜像基线（rootfs / memory）
@@ -190,49 +190,49 @@ Cubestor 相关配置分为两层：
 
 `snapshots/`、`pause-snapshots/` 直接位于共享层挂载根目录，与卷镜像文件同处一层，因此任一节点都能解析同一份模板。
 
-### 常用 `CUBE_STOR_*` 环境变量
+### 常用 `CUBE_CUBESTOR_*` 环境变量
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `ONE_CLICK_ENABLE_STOR` | `0` | 设为 `1` 启用 Cubestor 后端 |
-| `CUBE_STOR_FRONTEND` | `nvme` | 块设备前端类型：`nvme`（`127.0.0.1:4420`，默认）或 `nbd`（`127.0.0.1:10809`） |
-| `CUBE_STOR_NVME_IO_QUEUES` | `4` | NVMe 模式下的单控制器 I/O 队列数 |
-| `CUBE_STOR_NBDS_MAX` | `64` | NBD 模式下的最大 `/dev/nbdN` 设备数量 |
-| `CUBE_STOR_LOCAL_DIR` | `/data/cubelet/storage/cubestor/local` | 本地可写层目录 |
-| `CUBE_STOR_REMOTE_DIR` | `/data/cubelet/storage/cubestor/remote` | 共享层 JuiceFS 挂载点（**集群所有节点必须一致**） |
-| `CUBE_STOR_CACHE_DIR` | `/data/cubelet/stor-jfs-cache` | Cubestor 专用 JuiceFS 读缓存目录 |
-| `CUBE_STOR_CACHE_SIZE_MB` | `102400`（100 GiB） | JuiceFS 读缓存上限（按需增长，建议不超过缓存盘可用空间的 70%–80%） |
-| `CUBE_STOR_MOUNT_OPTS` | `--writeback=false` | **必须关闭 writeback**（见下方说明） |
-| `CUBE_STOR_THREADS` | `16` | `cubestord` 工作线程数 |
-| `CUBE_STOR_CONTROL_SOCKET` | `/run/cubestord.ctl` | 状态统计控制通道（Unix socket 路径或回环 `IP:PORT`） |
-| `CUBE_STOR_SYNC_IOPS` / `CUBE_STOR_SYNC_BANDWIDTH` | 不限 | 限制 `cubestorcli sync` 发布时的 IOPS 与带宽（如 `200M`） |
+| `ONE_CLICK_ENABLE_CUBESTOR` | `0` | 设为 `1` 启用 Cubestor 后端 |
+| `CUBE_CUBESTOR_FRONTEND` | `nvme` | 块设备前端类型：`nvme`（`127.0.0.1:4420`，默认）或 `nbd`（`127.0.0.1:10809`） |
+| `CUBE_CUBESTOR_NVME_IO_QUEUES` | `4` | NVMe 模式下的单控制器 I/O 队列数 |
+| `CUBE_CUBESTOR_NBDS_MAX` | `64` | NBD 模式下的最大 `/dev/nbdN` 设备数量 |
+| `CUBE_CUBESTOR_LOCAL_DIR` | `/data/cubelet/storage/cubestor/local` | 本地可写层目录 |
+| `CUBE_CUBESTOR_REMOTE_DIR` | `/data/cubelet/storage/cubestor/remote` | 共享层 JuiceFS 挂载点（**集群所有节点必须一致**） |
+| `CUBE_CUBESTOR_CACHE_DIR` | `/data/cubelet/cubestor-jfs-cache` | Cubestor 专用 JuiceFS 读缓存目录 |
+| `CUBE_CUBESTOR_CACHE_SIZE_MB` | `102400`（100 GiB） | JuiceFS 读缓存上限（按需增长，建议不超过缓存盘可用空间的 70%–80%） |
+| `CUBE_CUBESTOR_MOUNT_OPTS` | `--writeback=false` | **必须关闭 writeback**（见下方说明） |
+| `CUBE_CUBESTOR_THREADS` | `16` | `cubestord` 工作线程数 |
+| `CUBE_CUBESTOR_CONTROL_SOCKET` | `/run/cubestord.ctl` | 状态统计控制通道（Unix socket 路径或回环 `IP:PORT`） |
+| `CUBE_CUBESTOR_SYNC_IOPS` / `CUBE_CUBESTOR_SYNC_BANDWIDTH` | 不限 | 限制 `cubestorcli sync` 发布时的 IOPS 与带宽（如 `200M`） |
 
 > **为什么必须保持 `--writeback=false`？**
 > Cubestor 自身已经把写入落在本地数据盘，并在快照/暂停时由后台 `cubestorcli sync` 异步发布到共享层。如果再打开 JuiceFS 的 `--writeback`，会叠加第二层异步缓存，导致 `sync` 执行 `fsync` 返回成功时数据实际上还未落到对象存储，破坏跨机恢复一致性。启动脚本也会直接拒绝 `--writeback=true`。
 
 ### 块设备前端与系统资源配置
 
-`cubestord` 支持 **NVMe-oF/TCP（默认）** 和 **NBD** 两种块设备前端，两者均**只监听本机回环 TCP**（拒绝非回环地址与 Unix 域套接字），通过 `.one-click.env` 中的 `CUBE_STOR_FRONTEND` 选择：
+`cubestord` 支持 **NVMe-oF/TCP（默认）** 和 **NBD** 两种块设备前端，两者均**只监听本机回环 TCP**（拒绝非回环地址与 Unix 域套接字），通过 `.one-click.env` 中的 `CUBE_CUBESTOR_FRONTEND` 选择：
 
 | 前端类型 | 配置值 | 默认监听地址 | 宿主机前置要求 |
 |---|---|---|---|
-| **NVMe-oF/TCP（默认）** | `CUBE_STOR_FRONTEND=nvme` | `127.0.0.1:4420` | 内核支持 `nvme-tcp` 模块，且宿主机已安装 `nvme-cli`（存在 `nvme` 命令） |
-| **NBD（可选）** | `CUBE_STOR_FRONTEND=nbd` | `127.0.0.1:10809` | 内核支持 `nbd` 模块与 NBD generic netlink |
+| **NVMe-oF/TCP（默认）** | `CUBE_CUBESTOR_FRONTEND=nvme` | `127.0.0.1:4420` | 内核支持 `nvme-tcp` 模块，且宿主机已安装 `nvme-cli`（存在 `nvme` 命令） |
+| **NBD（可选）** | `CUBE_CUBESTOR_FRONTEND=nbd` | `127.0.0.1:10809` | 内核支持 `nbd` 模块与 NBD generic netlink |
 
 选型与系统参数说明：
 
 - **使用 NVMe-oF/TCP（默认）时**：
   - 需提前在各节点安装 `nvme-cli`（`cubestorcli attach/detach` 底层调用 `nvme connect` / `nvme disconnect`）。
-  - 启动脚本会自动执行 `modprobe nvme-tcp`；如需调整单控制器 I/O 队列数，可设置 `CUBE_STOR_NVME_IO_QUEUES`（默认 `4`）。
+  - 启动脚本会自动执行 `modprobe nvme-tcp`；如需调整单控制器 I/O 队列数，可设置 `CUBE_CUBESTOR_NVME_IO_QUEUES`（默认 `4`）。
   - 当前 NVMe 前端不启用 header/data digest 和 TLS，仅限本机回环接入。
 - **切换为 NBD 时**：
-  - 在 `.one-click.env` 中设置 `CUBE_STOR_FRONTEND=nbd`，启动脚本会自动执行 `modprobe nbd nbds_max=64 max_part=8`（可通过 `CUBE_STOR_NBDS_MAX` 和 `CUBE_STOR_NBD_MAX_PART` 覆盖）。
-  - `nbds_max` 决定单节点可同时挂载的 `/dev/nbdN` 设备数量上限（每个运行中的沙箱通常会占用 1~2 块设备）。高密场景**务必在首次加载 `nbd` 模块前调大 `CUBE_STOR_NBDS_MAX`**（例如 `256` 或 `512`）；若模块已加载，需在空闲时卸载重装模块或重启宿主机后生效。
+  - 在 `.one-click.env` 中设置 `CUBE_CUBESTOR_FRONTEND=nbd`，启动脚本会自动执行 `modprobe nbd nbds_max=64 max_part=8`（可通过 `CUBE_CUBESTOR_NBDS_MAX` 和 `CUBE_CUBESTOR_NBD_MAX_PART` 覆盖）。
+  - `nbds_max` 决定单节点可同时挂载的 `/dev/nbdN` 设备数量上限（每个运行中的沙箱通常会占用 1~2 块设备）。高密场景**务必在首次加载 `nbd` 模块前调大 `CUBE_CUBESTOR_NBDS_MAX`**（例如 `256` 或 `512`）；若模块已加载，需在空闲时卸载重装模块或重启宿主机后生效。
 - **文件描述符上限**：高密场景下 `cubestord` 会同时打开较多卷句柄，one-click 的 `cube-sandbox-cubestor.service` 已默认配置 `LimitNOFILE=524288`；如手工拉起进程请同步调高 `ulimit -n`。
 
 ### 本地磁盘要求
 
-`CUBE_STOR_LOCAL_DIR` 建议放在本地 XFS 数据盘上（one-click 安装本身要求 `/data/cubelet` 为 XFS，且 `mount.sh` / `check.sh` 会校验）。Cubestor 的本地层只依赖基础 POSIX 能力：
+`CUBE_CUBESTOR_LOCAL_DIR` 建议放在本地 XFS 数据盘上（one-click 安装本身要求 `/data/cubelet` 为 XFS，且 `mount.sh` / `check.sh` 会校验）。Cubestor 的本地层只依赖基础 POSIX 能力：
 
 - 稀疏文件读写（`pread` / `pwrite` / `ftruncate`）；
 - `fallocate(PUNCH_HOLE)` 释放块——不支持时自动降级为写零；
@@ -344,13 +344,13 @@ shared-fallback-high = 0
 
 1. **接口演进状态**：Shared 插件的 ABI、配置项与参考实现仍在积极开发中，不承诺跨版本二进制兼容，接入前应锁定 Cubestor 版本并在升级后重新编译验证。
 2. **逃生写开关**：如果插件未声明 `CAP_FALLBACK` 能力位，必须将 `shared-fallback-low` 与 `shared-fallback-high` 显式设为 `0`。
-3. **与 one-click 集成**：默认的 `cube-cubestor-mount.sh` 启动时会挂载 JuiceFS 并覆写 `cubestor.conf` 为 `shared-dir` 模式；若使用自定义 `.so` 后端，需要自行维护 `cubestor.conf` 与 `cubestord` 启动方式，并确保 Cubelet 的模板/快照元数据目录在各节点间依然共享可见。
+3. **与 one-click 集成**：默认的 `cubestor-mount.sh` 启动时会挂载 JuiceFS 并覆写 `cubestor.conf` 为 `shared-dir` 模式；若使用自定义 `.so` 后端，需要自行维护 `cubestor.conf` 与 `cubestord` 启动方式，并确保 Cubelet 的模板/快照元数据目录在各节点间依然共享可见。
 
 ## 镜像分发（默认 JuiceFS 共享层）
 
 默认共享层使用的 JuiceFS 客户端镜像为 `cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1`。在 `.env` 中设置 `MIRROR=cn` 可切换为 `-cn` 镜像。
 
-离线环境可提前 `docker load` 导入镜像，并在 `.one-click.env` 中设置 `CUBE_STOR_JFS_IMAGE` 指向本地镜像名。所有节点应保持同一 JuiceFS 镜像版本。
+离线环境可提前 `docker load` 导入镜像，并在 `.one-click.env` 中设置 `CUBE_CUBESTOR_JFS_IMAGE` 指向本地镜像名。所有节点应保持同一 JuiceFS 镜像版本。
 
 ## 常见排障
 
@@ -361,20 +361,20 @@ shared-fallback-high = 0
 ```bash
 journalctl -u cube-sandbox-cubestor.service -n 200 --no-pager
 tail -n 100 /var/log/cubestord.log
-docker logs cube-sandbox-stor-jfs
-docker logs cube-sandbox-stor-redis
+docker logs cube-sandbox-cubestor-jfs
+docker logs cube-sandbox-cubestor-redis
 ```
 
 常见原因：
 
 - **`nvme CLI (nvme-cli) is required` 或 `modprobe nvme-tcp/nbd` 失败**：未安装 `nvme-cli` 或宿主机内核缺少 `nvme-tcp` / `nbd` 模块。
-- **`Cubestor requires JuiceFS writeback disabled`**：`CUBE_STOR_MOUNT_OPTS` 误开了 `--writeback`，需保持 `--writeback=false`。
-- **JuiceFS 挂载失败**：检查 `/dev/fuse`、Docker 服务状态、以及各节点的 `CUBE_STOR_META_URL` / `CUBE_STOR_META_PASSWORD` / 对象存储凭证是否一致。
-- **`... is not a JuiceFS mount`**：`CUBE_STOR_REMOTE_DIR` 已存在但已被占用或挂载点被覆盖，先 `mount.sh unmount` 再重试。
+- **`Cubestor requires JuiceFS writeback disabled`**：`CUBE_CUBESTOR_MOUNT_OPTS` 误开了 `--writeback`，需保持 `--writeback=false`。
+- **JuiceFS 挂载失败**：检查 `/dev/fuse`、Docker 服务状态、以及各节点的 `CUBE_CUBESTOR_META_URL` / `CUBE_CUBESTOR_META_PASSWORD` / 对象存储凭证是否一致。
+- **`... is not a JuiceFS mount`**：`CUBE_CUBESTOR_REMOTE_DIR` 已存在但已被占用或挂载点被覆盖，先 `mount.sh unmount` 再重试。
 
 ### Cubelet 报 `cubestor storage is not configured`
 
-确认 `.one-click.env` 中 `ONE_CLICK_ENABLE_STOR=1`，然后重新执行 `mount.sh` 或重启 Cubelet（`cubelet-start.sh` 每次启动都会依据 `.one-click.env` 同步 `[cow.cubestor]` 配置）：
+确认 `.one-click.env` 中 `ONE_CLICK_ENABLE_CUBESTOR=1`，然后重新执行 `mount.sh` 或重启 Cubelet（`cubelet-start.sh` 每次启动都会依据 `.one-click.env` 同步 `[cow.cubestor]` 配置）：
 
 ```bash
 sudo systemctl restart cube-sandbox-cubelet.service
@@ -392,17 +392,17 @@ cubestorcli --config /usr/local/services/cubetoolbox/Cubelet/config/cubestor.con
 如存在残留的僵死 NBD 绑定，可执行脚本清理空闲残留设备：
 
 ```bash
-sudo /usr/local/services/cubetoolbox/scripts/systemd/cube-cubestor-mount.sh cleanup-stale-nbd
+sudo /usr/local/services/cubetoolbox/scripts/systemd/cubestor-mount.sh cleanup-stale-nbd
 ```
 
-若确属业务并发超出默认 64 块设备上限，请在 `.one-click.env` 中调大 `CUBE_STOR_NBDS_MAX` 后重新加载 `nbd` 模块并重启服务。
+若确属业务并发超出默认 64 块设备上限，请在 `.one-click.env` 中调大 `CUBE_CUBESTOR_NBDS_MAX` 后重新加载 `nbd` 模块并重启服务。
 
 ### `remote_status` 长时间停在 `inprogress`
 
 快照或暂停创建成功后，Cubelet 会在后台执行 `cubestorcli sync` 将本地增量合并进共享层，完成后 `remote_status` 才会变为 `ready`。可排查：
 - 查看源节点 Cubelet 日志中 `cubestor publish` 相关报错；
 - 检查共享层挂载状态（`findmnt /data/cubelet/storage/cubestor/remote`）与对象存储带宽/连通性；
-- 检查是否配置了过低的 `CUBE_STOR_SYNC_BANDWIDTH` / `CUBE_STOR_SYNC_IOPS` 限速。
+- 检查是否配置了过低的 `CUBE_CUBESTOR_SYNC_BANDWIDTH` / `CUBE_CUBESTOR_SYNC_IOPS` 限速。
 
 ### 模板/快照远端只有 2 MiB
 
