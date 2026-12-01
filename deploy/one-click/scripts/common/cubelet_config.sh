@@ -241,15 +241,15 @@ write_cubelet_jfs_config() {
   log "updated Cubelet cow.jfs enable=${enable_toml} at ${mount_path}"
 }
 
-# write_cubelet_hybrid_config CONFIG_PATH LOCAL_DIR SHARED_DIR CLI_PATH SOCKET_PATH [0|1] [CONFIG_FILE]
-# Keep [cow.hybrid] aligned with the installed layout and the one-click switch.
-# scripts/systemd/cube-hybrid-mount.sh configures hybrid too, but a package upgrade replaces
+# write_cubelet_cubestor_config CONFIG_PATH LOCAL_DIR SHARED_DIR CLI_PATH SOCKET_PATH [0|1] [CONFIG_FILE]
+# Keep [cow.cubestor] aligned with the installed layout and the one-click switch.
+# scripts/systemd/cube-cubestor-mount.sh configures cubestor too, but a package upgrade replaces
 # config.toml wholesale, so every Cubelet start must re-apply the desired state
 # from .one-click.env exactly like cow.jfs does. An empty SHARED_DIR is left
-# empty on purpose: Cubelet then resolves <data_path>/hybrid/remote itself.
+# empty on purpose: Cubelet then resolves <data_path>/cubestor/remote itself.
 # CONFIG_FILE is the cubestor.conf shared by cubestord and cubestorcli; it is
 # what lets Cubelet's CLI calls omit --unix/--local-dir/--shared-dir.
-write_cubelet_hybrid_config() {
+write_cubelet_cubestor_config() {
   local config_path="${1:-}"
   local local_dir="${2:-}"
   local shared_dir="${3:-}"
@@ -258,19 +258,19 @@ write_cubelet_hybrid_config() {
   local flag="${6:-0}"
   local cubestor_conf="${7:-}"
   local enable_toml
-  local header='[plugins."io.cubelet.internal.v1.storage".cow.hybrid]'
+  local header='[plugins."io.cubelet.internal.v1.storage".cow.cubestor]'
   local tmp
   [[ -f "${config_path}" ]] || die "required file not found: ${config_path}"
   [[ -n "${local_dir}" && -n "${cli_path}" && -n "${socket_path}" ]] \
-    || die "write_cubelet_hybrid_config requires local_dir, cubestorcli_path and socket_path"
+    || die "write_cubelet_cubestor_config requires local_dir, cubestorcli_path and socket_path"
   case "${flag}" in
     0) enable_toml=false ;;
     1) enable_toml=true ;;
-    *) die "write_cubelet_hybrid_config enable must be 0 or 1 (got: '${flag}')" ;;
+    *) die "write_cubelet_cubestor_config enable must be 0 or 1 (got: '${flag}')" ;;
   esac
   for value in "${local_dir}" "${shared_dir}" "${cli_path}" "${socket_path}" "${cubestor_conf}"; do
     [[ "${value}" != *$'\n'* && "${value}" != *'"'* ]] \
-      || die "invalid newline or quote in Hybrid path"
+      || die "invalid newline or quote in Cubestor path"
   done
   grep -Fq "${header}" "${config_path}" \
     || die "Cubelet config is missing ${header}"
@@ -292,32 +292,32 @@ write_cubelet_hybrid_config() {
     if (!seen_shared) print "    shared_dir = \"" shared_dir "\""
     if (!seen_conf && cubestor_conf != "") print "    config_path = \"" cubestor_conf "\""
   }
-  is_table($0, header) { in_hybrid = 1; print; next }
-  in_hybrid && /^[[:space:]]*\[/ { emit_missing(); in_hybrid = 0 }
-  in_hybrid && /^[[:space:]]*enable[[:space:]]*=/ {
+  is_table($0, header) { in_cubestor = 1; print; next }
+  in_cubestor && /^[[:space:]]*\[/ { emit_missing(); in_cubestor = 0 }
+  in_cubestor && /^[[:space:]]*enable[[:space:]]*=/ {
     print "    enable = " enable_toml; seen_enable = 1; next
   }
-  in_hybrid && /^[[:space:]]*cubestorcli_path[[:space:]]*=/ {
+  in_cubestor && /^[[:space:]]*cubestorcli_path[[:space:]]*=/ {
     print "    cubestorcli_path = \"" cli_path "\""; seen_cli = 1; next
   }
-  in_hybrid && /^[[:space:]]*socket_path[[:space:]]*=/ {
+  in_cubestor && /^[[:space:]]*socket_path[[:space:]]*=/ {
     print "    socket_path = \"" socket_path "\""; seen_socket = 1; next
   }
-  in_hybrid && /^[[:space:]]*local_dir[[:space:]]*=/ {
+  in_cubestor && /^[[:space:]]*local_dir[[:space:]]*=/ {
     print "    local_dir = \"" local_dir "\""; seen_local = 1; next
   }
-  in_hybrid && /^[[:space:]]*shared_dir[[:space:]]*=/ {
+  in_cubestor && /^[[:space:]]*shared_dir[[:space:]]*=/ {
     print "    shared_dir = \"" shared_dir "\""; seen_shared = 1; next
   }
-  in_hybrid && /^[[:space:]]*config_path[[:space:]]*=/ {
+  in_cubestor && /^[[:space:]]*config_path[[:space:]]*=/ {
     if (cubestor_conf != "") {
       print "    config_path = \"" cubestor_conf "\""; seen_conf = 1
     }
     next
   }
   { print }
-  END { if (in_hybrid) emit_missing() }
+  END { if (in_cubestor) emit_missing() }
   ' "${config_path}" > "${tmp}"
   mv -f "${tmp}" "${config_path}"
-  log "updated Cubelet cow.hybrid enable=${enable_toml} local=${local_dir}"
+  log "updated Cubelet cow.cubestor enable=${enable_toml} local=${local_dir}"
 }

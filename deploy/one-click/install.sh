@@ -1783,11 +1783,11 @@ start_systemd_target() {
     systemctl reset-failed cube-sandbox-jfs.service >/dev/null 2>&1 || true
   fi
 
-  # Hybrid is initialized and mounted explicitly with scripts/cube-hybrid.
+  # Cubestor is initialized and mounted explicitly with scripts/cube-cubestor.
   # Turning the installer switch off must remove stale boot enablement.
-  if [[ "${ONE_CLICK_ENABLE_HYBRID}" != "1" ]]; then
-    systemctl disable --now cube-sandbox-hybrid.service >/dev/null 2>&1 || true
-    systemctl reset-failed cube-sandbox-hybrid.service >/dev/null 2>&1 || true
+  if [[ "${ONE_CLICK_ENABLE_STOR}" != "1" ]]; then
+    systemctl disable --now cube-sandbox-cubestor.service >/dev/null 2>&1 || true
+    systemctl reset-failed cube-sandbox-cubestor.service >/dev/null 2>&1 || true
   fi
 
   # CubeTemplateCenter is part of the default control-plane stack (CubeMaster
@@ -2056,61 +2056,61 @@ fi
 if [[ "${ONE_CLICK_ENABLE_JFS}" == "1" && "${DEPLOY_ROLE}" != "compute" && -z "${CUBE_JFS_BUCKET}" ]]; then
   die "CUBE_JFS_BUCKET is required when JuiceFS is enabled"
 fi
-# Hybrid uses an independent JuiceFS volume only as its remote layer.
-ONE_CLICK_ENABLE_HYBRID="${ONE_CLICK_ENABLE_HYBRID:-0}"
-case "${ONE_CLICK_ENABLE_HYBRID}" in
+# Cubestor uses an independent JuiceFS volume only as its shared layer.
+ONE_CLICK_ENABLE_STOR="${ONE_CLICK_ENABLE_STOR:-0}"
+case "${ONE_CLICK_ENABLE_STOR}" in
   0|1) ;;
-  *) die "ONE_CLICK_ENABLE_HYBRID must be 0 or 1 (got: '${ONE_CLICK_ENABLE_HYBRID}')" ;;
+  *) die "ONE_CLICK_ENABLE_STOR must be 0 or 1 (got: '${ONE_CLICK_ENABLE_STOR}')" ;;
 esac
-CUBE_HYBRID_META_URL="${CUBE_HYBRID_META_URL:-}"
-CUBE_HYBRID_META_PASSWORD="${CUBE_HYBRID_META_PASSWORD:-}"
-CUBE_HYBRID_VOLUME_NAME="${CUBE_HYBRID_VOLUME_NAME:-cube-hybrid}"
-CUBE_HYBRID_STORAGE="${CUBE_HYBRID_STORAGE:-s3}"
-CUBE_HYBRID_BUCKET="${CUBE_HYBRID_BUCKET:-}"
-CUBE_HYBRID_ACCESS_KEY="${CUBE_HYBRID_ACCESS_KEY:-}"
-CUBE_HYBRID_SECRET_KEY="${CUBE_HYBRID_SECRET_KEY:-}"
-CUBE_HYBRID_JFS_IMAGE="${CUBE_HYBRID_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
-CUBE_HYBRID_JFS_CONTAINER_NAME="${CUBE_HYBRID_JFS_CONTAINER_NAME:-cube-sandbox-hybrid-jfs}"
-CUBE_HYBRID_REMOTE_DIR="${CUBE_HYBRID_REMOTE_DIR:-/data/cubelet/storage/hybrid/remote}"
-CUBE_HYBRID_LOCAL_DIR="${CUBE_HYBRID_LOCAL_DIR:-/data/cubelet/storage/hybrid/local}"
-CUBE_HYBRID_CACHE_DIR="${CUBE_HYBRID_CACHE_DIR:-/data/cubelet/hybrid-jfs-cache}"
-CUBE_HYBRID_CACHE_SIZE_MB="${CUBE_HYBRID_CACHE_SIZE_MB:-102400}"
-CUBE_HYBRID_MOUNT_OPTS="${CUBE_HYBRID_MOUNT_OPTS:---writeback=false}"
-CUBE_HYBRID_FRONTEND="${CUBE_HYBRID_FRONTEND:-nbd}"
-case "${CUBE_HYBRID_FRONTEND}" in
+CUBE_STOR_META_URL="${CUBE_STOR_META_URL:-}"
+CUBE_STOR_META_PASSWORD="${CUBE_STOR_META_PASSWORD:-}"
+CUBE_STOR_VOLUME_NAME="${CUBE_STOR_VOLUME_NAME:-cubestor}"
+CUBE_STOR_STORAGE="${CUBE_STOR_STORAGE:-s3}"
+CUBE_STOR_BUCKET="${CUBE_STOR_BUCKET:-}"
+CUBE_STOR_ACCESS_KEY="${CUBE_STOR_ACCESS_KEY:-}"
+CUBE_STOR_SECRET_KEY="${CUBE_STOR_SECRET_KEY:-}"
+CUBE_STOR_JFS_IMAGE="${CUBE_STOR_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
+CUBE_STOR_JFS_CONTAINER_NAME="${CUBE_STOR_JFS_CONTAINER_NAME:-cube-sandbox-stor-jfs}"
+CUBE_STOR_REMOTE_DIR="${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+CUBE_STOR_LOCAL_DIR="${CUBE_STOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+CUBE_STOR_CACHE_DIR="${CUBE_STOR_CACHE_DIR:-/data/cubelet/stor-jfs-cache}"
+CUBE_STOR_CACHE_SIZE_MB="${CUBE_STOR_CACHE_SIZE_MB:-102400}"
+CUBE_STOR_MOUNT_OPTS="${CUBE_STOR_MOUNT_OPTS:---writeback=false}"
+CUBE_STOR_FRONTEND="${CUBE_STOR_FRONTEND:-nbd}"
+case "${CUBE_STOR_FRONTEND}" in
   nbd|nvme) ;;
-  *) die "CUBE_HYBRID_FRONTEND must be nbd or nvme (got: '${CUBE_HYBRID_FRONTEND}')" ;;
+  *) die "CUBE_STOR_FRONTEND must be nbd or nvme (got: '${CUBE_STOR_FRONTEND}')" ;;
 esac
-CUBE_HYBRID_SOCKET_PATH="${CUBE_HYBRID_SOCKET_PATH:-/run/cubestor.sock}"
-CUBE_HYBRID_NVME_IO_QUEUES="${CUBE_HYBRID_NVME_IO_QUEUES:-4}"
-CUBE_HYBRID_CONTROL_SOCKET="${CUBE_HYBRID_CONTROL_SOCKET:-/run/cubestord.ctl}"
-CUBE_HYBRID_CUBESTORCLI_PATH="${CUBE_HYBRID_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
-CUBE_HYBRID_CUBESTORD_PATH="${CUBE_HYBRID_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
-CUBE_HYBRID_CONFIG_PATH="${CUBE_HYBRID_CONFIG_PATH:-${INSTALL_PREFIX}/Cubelet/config/cubestor.conf}"
-CUBE_HYBRID_BLOCK_SIZE="${CUBE_HYBRID_BLOCK_SIZE:-1M}"
-CUBE_HYBRID_COMPRESS="${CUBE_HYBRID_COMPRESS:-lz4}"
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" && -z "${CUBE_HYBRID_META_URL}" ]]; then
+CUBE_STOR_SOCKET_PATH="${CUBE_STOR_SOCKET_PATH:-/run/cubestor.sock}"
+CUBE_STOR_NVME_IO_QUEUES="${CUBE_STOR_NVME_IO_QUEUES:-4}"
+CUBE_STOR_CONTROL_SOCKET="${CUBE_STOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+CUBE_STOR_CUBESTORCLI_PATH="${CUBE_STOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
+CUBE_STOR_CUBESTORD_PATH="${CUBE_STOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
+CUBE_STOR_CONFIG_PATH="${CUBE_STOR_CONFIG_PATH:-${INSTALL_PREFIX}/Cubelet/config/cubestor.conf}"
+CUBE_STOR_BLOCK_SIZE="${CUBE_STOR_BLOCK_SIZE:-1M}"
+CUBE_STOR_COMPRESS="${CUBE_STOR_COMPRESS:-lz4}"
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_META_URL}" ]]; then
   if [[ "${DEPLOY_ROLE}" == "compute" && -n "${ONE_CLICK_CONTROL_PLANE_IP:-}" ]]; then
-    CUBE_HYBRID_META_URL="redis://${ONE_CLICK_CONTROL_PLANE_IP}:6381/0"
+    CUBE_STOR_META_URL="redis://${ONE_CLICK_CONTROL_PLANE_IP}:6381/0"
   elif [[ "${DEPLOY_ROLE}" != "compute" && -n "${CUBE_SANDBOX_NODE_IP:-}" ]]; then
-    CUBE_HYBRID_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
+    CUBE_STOR_META_URL="redis://${CUBE_SANDBOX_NODE_IP}:6381/0"
   fi
 fi
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" && -z "${CUBE_HYBRID_BUCKET}" \
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_BUCKET}" \
       && "${DEPLOY_ROLE}" != "compute" && "${CUBE_SANDBOX_MINIO_ENABLED:-0}" == "1" \
       && -n "${CUBE_S3_ENDPOINT:-}" ]]; then
-  CUBE_HYBRID_BUCKET="${CUBE_S3_ENDPOINT%/}/cube-hybrid"
+  CUBE_STOR_BUCKET="${CUBE_S3_ENDPOINT%/}/cubestor"
 fi
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" && -z "${CUBE_HYBRID_META_URL}" ]]; then
-  die "CUBE_HYBRID_META_URL is required when Hybrid is enabled"
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -z "${CUBE_STOR_META_URL}" ]]; then
+  die "CUBE_STOR_META_URL is required when Cubestor is enabled"
 fi
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" && -n "${CUBE_HYBRID_META_PASSWORD}" \
-      && "${CUBE_HYBRID_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
-  die "do not set both CUBE_HYBRID_META_PASSWORD and a password in CUBE_HYBRID_META_URL"
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && -n "${CUBE_STOR_META_PASSWORD}" \
+      && "${CUBE_STOR_META_URL}" =~ ^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@ ]]; then
+  die "do not set both CUBE_STOR_META_PASSWORD and a password in CUBE_STOR_META_URL"
 fi
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" && "${DEPLOY_ROLE}" != "compute" \
-      && -z "${CUBE_HYBRID_BUCKET}" ]]; then
-  die "CUBE_HYBRID_BUCKET is required when Hybrid is enabled"
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" && "${DEPLOY_ROLE}" != "compute" \
+      && -z "${CUBE_STOR_BUCKET}" ]]; then
+  die "CUBE_STOR_BUCKET is required when Cubestor is enabled"
 fi
 RCOW_WAL_MB="${RCOW_WAL_MB:-32768}"
 RCOW_JOURNAL_MB="${RCOW_JOURNAL_MB:-1024}"
@@ -2296,7 +2296,7 @@ rm -rf \
   "${INSTALL_PREFIX}/cube-agent" \
   "${INSTALL_PREFIX}/cube-egress" \
   "${INSTALL_PREFIX}/cube-lifecycle-manager" \
-  "${INSTALL_PREFIX}/hybrid" \
+  "${INSTALL_PREFIX}/cubestor" \
   "${INSTALL_PREFIX}/scripts" \
   "${INSTALL_PREFIX}/CubeObservability" \
   "${INSTALL_PREFIX}/observability" \
@@ -2321,8 +2321,8 @@ if [[ "${DEPLOY_ROLE}" == "compute" ]]; then
   # the target it replaces is still running.
   copy_dir_contents "${PKG_ROOT}/systemd" "${INSTALL_PREFIX}/systemd"
   copy_dir_contents "${PKG_ROOT}/scripts" "${INSTALL_PREFIX}/scripts"
-  if [[ -d "${PKG_ROOT}/hybrid" ]]; then
-    copy_dir_contents "${PKG_ROOT}/hybrid" "${INSTALL_PREFIX}/hybrid"
+  if [[ -d "${PKG_ROOT}/cubestor" ]]; then
+    copy_dir_contents "${PKG_ROOT}/cubestor" "${INSTALL_PREFIX}/cubestor"
   fi
   if [[ -d "${PKG_ROOT}/observability" ]]; then
     copy_dir_contents "${PKG_ROOT}/observability" "${INSTALL_PREFIX}/observability"
@@ -2337,21 +2337,21 @@ else
   cp -a "${PKG_ROOT}/." "${INSTALL_PREFIX}/"
 fi
 
-hybrid_payload="${INSTALL_PREFIX}/hybrid"
-# The bundler always ships the Hybrid payload, and the documented post-install
-# workflow flips ONE_CLICK_ENABLE_HYBRID=1 in .one-click.env and then runs
-# scripts/cube-hybrid/{init,mount}.sh, which expect these absolute paths. So
+cubestor_payload="${INSTALL_PREFIX}/cubestor"
+# The bundler always ships the Cubestor payload, and the documented post-install
+# workflow flips ONE_CLICK_ENABLE_STOR=1 in .one-click.env and then runs
+# scripts/cube-cubestor/{init,mount}.sh, which expect these absolute paths. So
 # stage the binaries whenever the payload is present instead of keying that on
 # the installer-time toggle -- otherwise flipping the switch after install
 # fails with "cubestorcli is not executable: /usr/local/bin/cubestorcli".
 # The toggle keeps its other meanings: enabling the unit at boot and patching
-# Cubelet's [cow.hybrid] config (see scripts/systemd/cube-hybrid-mount.sh).
-if [[ -d "${hybrid_payload}" ]]; then
-  ensure_dir "${hybrid_payload}"
-  ensure_file "${hybrid_payload}/bin/cubestorcli"
-  ensure_file "${hybrid_payload}/bin/cubestord"
-  install -m 0755 "${hybrid_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli
-  install -m 0755 "${hybrid_payload}/bin/cubestord" /usr/local/bin/cubestord
+# Cubelet's [cow.cubestor] config (see scripts/systemd/cube-cubestor-mount.sh).
+if [[ -d "${cubestor_payload}" ]]; then
+  ensure_dir "${cubestor_payload}"
+  ensure_file "${cubestor_payload}/bin/cubestorcli"
+  ensure_file "${cubestor_payload}/bin/cubestord"
+  install -m 0755 "${cubestor_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli
+  install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord
   # cubestord replaced the nbdkit plugin; drop the artifacts of that scheme so a
   # stale plugin cannot be picked up by an old unit file.
   rm -f \
@@ -2360,17 +2360,17 @@ if [[ -d "${hybrid_payload}" ]]; then
     /usr/local/lib/cube-sandbox/nbdkit-overlay-plugin.so \
     /usr/local/lib/cube-sandbox/nbdkit-cubestor-plugin.so
   rmdir /usr/local/lib/cube-sandbox 2>/dev/null || true
-  for hybrid_binary in \
+  for cubestor_binary in \
     /usr/local/bin/cubestorcli \
     /usr/local/bin/cubestord; do
-    [[ -e "${hybrid_binary}" ]] || die "missing Hybrid artifact: ${hybrid_binary}"
-    if ldd "${hybrid_binary}" 2>&1 | grep -q 'not found'; then
-      ldd "${hybrid_binary}" >&2 || true
-      die "Hybrid artifact has unresolved shared libraries: ${hybrid_binary}"
+    [[ -e "${cubestor_binary}" ]] || die "missing Cubestor artifact: ${cubestor_binary}"
+    if ldd "${cubestor_binary}" 2>&1 | grep -q 'not found'; then
+      ldd "${cubestor_binary}" >&2 || true
+      die "Cubestor artifact has unresolved shared libraries: ${cubestor_binary}"
     fi
   done
-elif [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" ]]; then
-  die "ONE_CLICK_ENABLE_HYBRID=1 but the release bundle has no hybrid payload at ${hybrid_payload}"
+elif [[ "${ONE_CLICK_ENABLE_STOR}" == "1" ]]; then
+  die "ONE_CLICK_ENABLE_STOR=1 but the release bundle has no cubestor payload at ${cubestor_payload}"
 fi
 
 select_installed_kernel_vmlinux
@@ -2393,8 +2393,8 @@ mkdir -p \
   /data/cube-shared \
   /data/cube-shared/volume \
   /data/shared
-if [[ "${ONE_CLICK_ENABLE_HYBRID}" == "1" ]]; then
-  mkdir -p "${CUBE_HYBRID_LOCAL_DIR}"
+if [[ "${ONE_CLICK_ENABLE_STOR}" == "1" ]]; then
+  mkdir -p "${CUBE_STOR_LOCAL_DIR}"
 fi
 
 # CubeS3lvol (s3lvol): per-machine WAL image. The package never ships it --
@@ -2595,33 +2595,33 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_CACHE_SIZE_MB" "${CUBE_JFS_CACHE_S
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_MOUNT_OPTS" "${CUBE_JFS_MOUNT_OPTS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_BLOCK_SIZE" "${CUBE_JFS_BLOCK_SIZE}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_JFS_COMPRESS" "${CUBE_JFS_COMPRESS}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "ONE_CLICK_ENABLE_HYBRID" "${ONE_CLICK_ENABLE_HYBRID}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_META_URL" "${CUBE_HYBRID_META_URL}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_META_PASSWORD" "${CUBE_HYBRID_META_PASSWORD}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_VOLUME_NAME" "${CUBE_HYBRID_VOLUME_NAME}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_STORAGE" "${CUBE_HYBRID_STORAGE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_BUCKET" "${CUBE_HYBRID_BUCKET}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_ACCESS_KEY" "${CUBE_HYBRID_ACCESS_KEY}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_SECRET_KEY" "${CUBE_HYBRID_SECRET_KEY}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_JFS_IMAGE" "${CUBE_HYBRID_JFS_IMAGE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_JFS_CONTAINER_NAME" "${CUBE_HYBRID_JFS_CONTAINER_NAME}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_REMOTE_DIR" "${CUBE_HYBRID_REMOTE_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_LOCAL_DIR" "${CUBE_HYBRID_LOCAL_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CACHE_DIR" "${CUBE_HYBRID_CACHE_DIR}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CACHE_SIZE_MB" "${CUBE_HYBRID_CACHE_SIZE_MB}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_MOUNT_OPTS" "${CUBE_HYBRID_MOUNT_OPTS}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_FRONTEND" "${CUBE_HYBRID_FRONTEND}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_NVME_IO_QUEUES" "${CUBE_HYBRID_NVME_IO_QUEUES}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CONTROL_SOCKET" "${CUBE_HYBRID_CONTROL_SOCKET}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CUBESTORCLI_PATH" "${CUBE_HYBRID_CUBESTORCLI_PATH}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CUBESTORD_PATH" "${CUBE_HYBRID_CUBESTORD_PATH}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CONFIG_PATH" "${CUBE_HYBRID_CONFIG_PATH}"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_NBDKIT_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CUBESTOR_PLUGIN_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_CUBESTOR_PATH"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_OVERLAY_PLUGIN_PATH"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_BLOCK_SIZE" "${CUBE_HYBRID_BLOCK_SIZE}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_HYBRID_COMPRESS" "${CUBE_HYBRID_COMPRESS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "ONE_CLICK_ENABLE_STOR" "${ONE_CLICK_ENABLE_STOR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_META_URL" "${CUBE_STOR_META_URL}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_META_PASSWORD" "${CUBE_STOR_META_PASSWORD}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_VOLUME_NAME" "${CUBE_STOR_VOLUME_NAME}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_STORAGE" "${CUBE_STOR_STORAGE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_BUCKET" "${CUBE_STOR_BUCKET}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_ACCESS_KEY" "${CUBE_STOR_ACCESS_KEY}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_SECRET_KEY" "${CUBE_STOR_SECRET_KEY}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_JFS_IMAGE" "${CUBE_STOR_JFS_IMAGE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_JFS_CONTAINER_NAME" "${CUBE_STOR_JFS_CONTAINER_NAME}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_REMOTE_DIR" "${CUBE_STOR_REMOTE_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_LOCAL_DIR" "${CUBE_STOR_LOCAL_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CACHE_DIR" "${CUBE_STOR_CACHE_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CACHE_SIZE_MB" "${CUBE_STOR_CACHE_SIZE_MB}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_MOUNT_OPTS" "${CUBE_STOR_MOUNT_OPTS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_FRONTEND" "${CUBE_STOR_FRONTEND}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_NVME_IO_QUEUES" "${CUBE_STOR_NVME_IO_QUEUES}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CONTROL_SOCKET" "${CUBE_STOR_CONTROL_SOCKET}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTORCLI_PATH" "${CUBE_STOR_CUBESTORCLI_PATH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTORD_PATH" "${CUBE_STOR_CUBESTORD_PATH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CONFIG_PATH" "${CUBE_STOR_CONFIG_PATH}"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_NBDKIT_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTOR_PLUGIN_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_CUBESTOR_PATH"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_OVERLAY_PLUGIN_PATH"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_BLOCK_SIZE" "${CUBE_STOR_BLOCK_SIZE}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_STOR_COMPRESS" "${CUBE_STOR_COMPRESS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_S3LVOL_BUCKET" "${CUBE_S3LVOL_BUCKET}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_OPS_S3_BUCKET" "${CUBE_OPS_S3_BUCKET:-cube-ops}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_ARTIFACT_STORE_BACKEND" "${CUBE_ARTIFACT_STORE_BACKEND:-s3}"

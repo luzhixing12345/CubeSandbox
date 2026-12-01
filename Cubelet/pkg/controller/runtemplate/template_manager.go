@@ -102,12 +102,12 @@ func (h *localCubeRunTemplateManager) ListLocalTemplates(ctx context.Context) (m
 			"err": err.Error(),
 		}).Warn("failed to recover local templates from jfs snapshot root")
 	}
-	// Hybrid keeps its catalog under <work>/hybrid/snapshots, same layout as
+	// Hybrid keeps its catalog under <work>/cubestor/snapshots, same layout as
 	// xfs/s3, so the generic metadata-home recovery applies.
-	if err := h.recoverBackendMetadataHomes(ctx, cow.BackendHybrid, "cubebox", ""); err != nil {
+	if err := h.recoverBackendMetadataHomes(ctx, cow.BackendCubestor, "cubebox", ""); err != nil {
 		log.G(ctx).WithFields(CubeLog.Fields{
 			"err": err.Error(),
-		}).Warn("failed to recover local templates from hybrid snapshot root")
+		}).Warn("failed to recover local templates from cubestor snapshot root")
 	}
 	if err := h.recoverS3LocalTemplates(ctx, ""); err != nil {
 		log.G(ctx).WithFields(CubeLog.Fields{
@@ -215,7 +215,7 @@ func (h *localCubeRunTemplateManager) EnsureCubeRunTemplate(ctx context.Context,
 		return nil, err
 	}
 	if cloned != nil {
-		if normalized, _ := cow.NormalizeBackend(backend); normalized == cow.BackendHybrid {
+		if normalized, _ := cow.NormalizeBackend(backend); normalized == cow.BackendCubestor {
 			entry, err := storage.GetLocalSnapshotFor(ctx, normalized, templateID)
 			if err != nil {
 				return nil, err
@@ -253,10 +253,10 @@ func (h *localCubeRunTemplateManager) EnsureCubeRunTemplate(ctx context.Context,
 		if cloned, err := h.cloneAndHydrate(templateID); err != nil || cloned != nil {
 			return cloned, err
 		}
-	case cow.BackendHybrid:
+	case cow.BackendCubestor:
 		// Hybrid publishes the same metadata home + catalog layout under
-		// <work>/hybrid, and the rootfs/memory objects are resolved through the
-		// hybrid Store by name, so metadata recovery alone makes the template
+		// <work>/cubestor, and the rootfs/memory objects are resolved through the
+		// cubestor Store by name, so metadata recovery alone makes the template
 		// runnable on any node that can reach the shared remote directory.
 		reportRecoveryError(h.recoverBackendMetadataHomes(ctx, backend, "cubebox", templateID))
 		if cloned, err := h.cloneAndHydrate(templateID); err != nil || cloned != nil {
@@ -398,12 +398,12 @@ func (h *localCubeRunTemplateManager) recoverBackendMetadataHomes(ctx context.Co
 	// Shared backends (Hybrid, JFS) publish complete packages whose spec links
 	// are created before publication. Discovery/recovery must stay read-only so
 	// periodic scans never mutate shared directories or race remote cleanup.
-	allowSpecLinkRepair := backend != cow.BackendHybrid && backend != cow.BackendJFS
-	if backend == cow.BackendHybrid && templateID != "" {
+	allowSpecLinkRepair := backend != cow.BackendCubestor && backend != cow.BackendJFS
+	if backend == cow.BackendCubestor && templateID != "" {
 		// On-demand lookup checks local first and falls back to the shared
 		// remote catalog for this specific snapshot ID. Periodic heartbeat
 		// scans (templateID == "") intentionally skip the remote JuiceFS tree
-		// and fall through to the local-only hybrid root below so idle nodes
+		// and fall through to the local-only cubestor root below so idle nodes
 		// do not walk remote JuiceFS directories every heartbeat.
 		entry, err := storage.GetLocalSnapshotFor(ctx, backend, templateID)
 		if err != nil {

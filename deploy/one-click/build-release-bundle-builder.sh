@@ -411,7 +411,7 @@ track_shim() {
 }
 
 track_cubestor() {
-  # Hybrid storage data plane. Only the two binaries are needed: cubestord
+  # Cubestor storage data plane. Only the two binaries are needed: cubestord
   # serves NBD, cubestorcli provisions volumes and manages /dev/nbdN.
   cd /workspace/Cubestor
   cargo build --release --locked
@@ -518,7 +518,7 @@ done
 ensure_dir "${PREBUILT_DIR}/s3lvol"
 ensure_file "${PREBUILT_DIR}/s3lvol/bin/s3lvol_tgt"
 
-# Hybrid storage lives in this repository under Cubestor/. Package the binaries
+# Cubestor storage lives in this repository under Cubestor/. Package the binaries
 # produced by `cargo build --release` there; nothing outside the repo is needed.
 #
 # ROOT_DIR can be reached through a symlink (e.g. /root/CubeSandbox ->
@@ -527,10 +527,10 @@ CUBE_SANDBOX_ROOT_PHYSICAL="$(cd -P "${ROOT_DIR}" && pwd -P)"
 CUBESTOR_REPO_DIR="${CUBESTOR_REPO_DIR:-${CUBE_SANDBOX_ROOT_PHYSICAL}/Cubestor}"
 CUBESTORD_BIN_SRC="${CUBESTORD_BIN_SRC:-${CUBESTOR_REPO_DIR}/target/release/cubestord}"
 CUBESTORCLI_BIN_SRC="${CUBESTORCLI_BIN_SRC:-${CUBESTOR_REPO_DIR}/target/release/cubestorcli}"
-for hybrid_src in \
+for cubestor_src in \
   "${CUBESTORD_BIN_SRC}" \
   "${CUBESTORCLI_BIN_SRC}"; do
-  [[ -f "${hybrid_src}" ]] || die "required file not found: ${hybrid_src} (run 'cargo build --release' in ${CUBESTOR_REPO_DIR}, or point CUBESTORD_BIN_SRC / CUBESTORCLI_BIN_SRC at prebuilt artifacts)"
+  [[ -f "${cubestor_src}" ]] || die "required file not found: ${cubestor_src} (run 'cargo build --release' in ${CUBESTOR_REPO_DIR}, or point CUBESTORD_BIN_SRC / CUBESTORCLI_BIN_SRC at prebuilt artifacts)"
 done
 install -m 0755 "${CUBESTORD_BIN_SRC}" "${PREBUILT_DIR}/cubestord"
 install -m 0755 "${CUBESTORCLI_BIN_SRC}" "${PREBUILT_DIR}/cubestorcli"

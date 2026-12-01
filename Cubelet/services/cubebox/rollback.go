@@ -520,7 +520,7 @@ func deactivateRollbackPackageObjects(ctx context.Context, backend string, refs 
 	if refs == nil {
 		return
 	}
-	keepMemoryAttached := restored && (storage.IsS3Backend(backend) || storage.IsHybridBackend(backend))
+	keepMemoryAttached := restored && (storage.IsS3Backend(backend) || storage.IsCubestorBackend(backend))
 	if !keepMemoryAttached && refs.Memory != nil && refs.Memory.Name != "" {
 		_ = deactivateRollbackObject(ctx, backend, refs.Memory.Name, refs.Memory.Kind)
 	}

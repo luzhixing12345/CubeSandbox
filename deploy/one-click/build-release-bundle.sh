@@ -789,12 +789,12 @@ mkdir -p \
   "${PACKAGE_ROOT}/cube-vs/network/bin" \
   "${PACKAGE_ROOT}/cube-snapshot" \
   "${PACKAGE_ROOT}/CubeS3lvol" \
-  "${PACKAGE_ROOT}/hybrid/bin" \
-  "${PACKAGE_ROOT}/hybrid/lib" \
+  "${PACKAGE_ROOT}/cubestor/bin" \
+  "${PACKAGE_ROOT}/cubestor/lib" \
   "${PACKAGE_ROOT}/scripts/one-click" \
   "${PACKAGE_ROOT}/scripts/systemd" \
   "${PACKAGE_ROOT}/scripts/cube-jfs" \
-  "${PACKAGE_ROOT}/scripts/cube-hybrid" \
+  "${PACKAGE_ROOT}/scripts/cube-cubestor" \
   "${PACKAGE_ROOT}/scripts/logrotate" \
   "${PACKAGE_ROOT}/scripts/cube-egress" \
   "${PACKAGE_ROOT}/cube-egress" \
@@ -808,11 +808,11 @@ copy_file "${CORE_BIN_DIR}/cubevsmapdump" "${PACKAGE_ROOT}/cube-vs/network/bin/c
 if [[ -n "${CUBESTORD_BIN_OVERRIDE}" || -n "${CUBESTORCLI_BIN_OVERRIDE}" ]]; then
   ensure_file "${CUBESTORD_BIN_OVERRIDE}"
   ensure_file "${CUBESTORCLI_BIN_OVERRIDE}"
-  copy_file "${CUBESTORD_BIN_OVERRIDE}" "${PACKAGE_ROOT}/hybrid/bin/cubestord"
-  copy_file "${CUBESTORCLI_BIN_OVERRIDE}" "${PACKAGE_ROOT}/hybrid/bin/cubestorcli"
+  copy_file "${CUBESTORD_BIN_OVERRIDE}" "${PACKAGE_ROOT}/cubestor/bin/cubestord"
+  copy_file "${CUBESTORCLI_BIN_OVERRIDE}" "${PACKAGE_ROOT}/cubestor/bin/cubestorcli"
   chmod 0755 \
-    "${PACKAGE_ROOT}/hybrid/bin/cubestord" \
-    "${PACKAGE_ROOT}/hybrid/bin/cubestorcli"
+    "${PACKAGE_ROOT}/cubestor/bin/cubestord" \
+    "${PACKAGE_ROOT}/cubestor/bin/cubestorcli"
 else
   log "WARN: cubestord/cubestorcli overrides not set; Hybrid storage payload omitted"
 fi
@@ -957,7 +957,7 @@ fi
 copy_dir_contents "${SCRIPT_DIR}/scripts/one-click" "${PACKAGE_ROOT}/scripts/one-click"
 copy_dir_contents "${SCRIPT_DIR}/scripts/systemd" "${PACKAGE_ROOT}/scripts/systemd"
 copy_dir_contents "${SCRIPT_DIR}/scripts/cube-jfs" "${PACKAGE_ROOT}/scripts/cube-jfs"
-copy_dir_contents "${SCRIPT_DIR}/scripts/cube-hybrid" "${PACKAGE_ROOT}/scripts/cube-hybrid"
+copy_dir_contents "${SCRIPT_DIR}/scripts/cube-cubestor" "${PACKAGE_ROOT}/scripts/cube-cubestor"
 copy_dir_contents "${SCRIPT_DIR}/scripts/logrotate" "${PACKAGE_ROOT}/scripts/logrotate"
 # scripts/{one-click,systemd}/common.sh both `source ../common/validation.sh`,
 # so the shared scripts/common helpers must ship alongside them in the package.
@@ -1070,7 +1070,7 @@ find "${PACKAGE_ROOT}" -type f -path "*/bin/*" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/one-click" -type f -name "*.sh" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/systemd" -type f -name "*.sh" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/cube-jfs" -type f -name "*.sh" -exec chmod +x {} \;
-find "${PACKAGE_ROOT}/scripts/cube-hybrid" -type f -name "*.sh" -exec chmod +x {} \;
+find "${PACKAGE_ROOT}/scripts/cube-cubestor" -type f -name "*.sh" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/logrotate" -type f -name "*.sh" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/common" -type f -name "*.sh" -exec chmod +x {} \;
 find "${PACKAGE_ROOT}/scripts/cube-diag" -type f -name "*.sh" -exec chmod +x {} \;

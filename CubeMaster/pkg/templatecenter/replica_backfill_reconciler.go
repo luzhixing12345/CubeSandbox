@@ -126,7 +126,7 @@ func backfillTemplateReplicas(ctx context.Context, def backfillDefinition) error
 	if err != nil {
 		return fmt.Errorf("decode job request snapshot: %w", err)
 	}
-	// A shared-remote template (jfs, hybrid) is one package on the volume every
+	// A shared-remote template (jfs, cubestor) is one package on the volume every
 	// node mounts: non-builder nodes never hold their own replica, so replica
 	// rows say nothing about ext4 coverage and nodesWithoutReadyReplica would
 	// flag every non-builder node forever.

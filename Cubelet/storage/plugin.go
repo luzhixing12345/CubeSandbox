@@ -133,17 +133,16 @@ type Config struct {
 // Users may tune `[log]` and `[cow.s3]` (s3lvol enable / socket); reflink
 // `root_dir` and s3 `state_dir` are derived from `data_path`.
 type CowInlineConfig struct {
-	Log     CowLogConfig        `toml:"log"`
-	Backend CowBackendConfig    `toml:"-"`
-	S3      CowS3UserConfig     `toml:"s3"`
-	JFS     CowJFSUserConfig    `toml:"jfs"`
-	Hybrid  CowHybridUserConfig `toml:"hybrid"`
+	Log      CowLogConfig          `toml:"log"`
+	Backend  CowBackendConfig      `toml:"-"`
+	S3       CowS3UserConfig       `toml:"s3"`
+	JFS      CowJFSUserConfig      `toml:"jfs"`
+	Cubestor CowCubestorUserConfig `toml:"cubestor"`
 }
 
-// CowHybridUserConfig configures the cubestor/nbdkit local-XFS overlay over a
-// shared POSIX directory. It is deliberately opt-in and node-local in the
-// first implementation; cross-node restore remains gated off in CubeMaster.
-type CowHybridUserConfig struct {
+// CowCubestorUserConfig configures the cubestord local-overlay backend over a
+// shared POSIX directory. It is deliberately opt-in.
+type CowCubestorUserConfig struct {
 	Enable bool `toml:"enable"`
 	// ConfigPath is the cubestor.conf consumed by both cubestord and
 	// cubestorcli. It carries socket, local-dir and shared-dir, so Cubelet's
@@ -482,15 +481,15 @@ func init() {
 			if localStorage.config.jfsConfigured() {
 				SetSnapshotCatalogRootsFor(cow.BackendJFS, catalogKindRoots(cow.BackendJFS)...)
 			}
-			if localStorage.config.Cow.Hybrid.Enable {
-				SetSnapshotCatalogRootsFor(cow.BackendHybrid, catalogKindRoots(cow.BackendHybrid)...)
-				hybrid, err := newHybridStore(localStorage.config)
+			if localStorage.config.Cow.Cubestor.Enable {
+				SetSnapshotCatalogRootsFor(cow.BackendCubestor, catalogKindRoots(cow.BackendCubestor)...)
+				cubestor, err := newCubestorStore(localStorage.config)
 				if err != nil {
-					return nil, fmt.Errorf("initialize hybrid storage: %w", err)
+					return nil, fmt.Errorf("initialize cubestor storage: %w", err)
 				}
-				localStorage.hybridManager = hybrid
-				CubeLog.Infof("hybrid storage initialized: socket=%s local=%s shared=%s",
-					hybrid.socketPath, hybrid.localDir, hybrid.sharedDir)
+				localStorage.cubestorManager = cubestor
+				CubeLog.Infof("cubestor storage initialized: socket=%s local=%s shared=%s",
+					cubestor.socketPath, cubestor.localDir, cubestor.sharedDir)
 			}
 			localStorage.initJFSCow(ic.Context)
 

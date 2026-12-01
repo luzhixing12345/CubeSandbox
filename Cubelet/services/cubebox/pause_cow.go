@@ -715,7 +715,7 @@ func (s *service) updateWithPauseCow(
 	}
 	stageTimings.SpecWriteMS = durationMS(time.Since(specWriteStarted))
 	// Match CommitSandbox: after the guest is frozen, rootfs cloning and
-	// flushing the independent hybrid memory device cache can run together.
+	// flushing the independent cubestor memory device cache can run together.
 	// Hybrid keeps the memory device attached (with its page-cache pin) so a
 	// same-node Resume hits a warm page cache; cross-node Resume detaches the
 	// origin device asynchronously during tombstone cleanup.
@@ -725,7 +725,7 @@ func (s *service) updateWithPauseCow(
 		memoryDeactivateStarted bool
 		memoryDeactivateErr     error
 	)
-	if storage.IsHybridBackend(backend) {
+	if storage.IsCubestorBackend(backend) {
 		memoryDeactivateStarted = true
 		memoryDeactivateErr = storage.FlushObjectCacheFor(
 			workCtx, backend, memoryObject.Name, memoryObject.Kind,
@@ -1112,7 +1112,7 @@ func firstPauseSnapshotID(candidates []string, allowCatalogMiss bool, backend st
 
 func lookupPauseCatalog(id, preferred string) (*storage.SnapshotCatalogEntry, string) {
 	seen := map[string]struct{}{}
-	for _, backend := range []string{preferred, cow.BackendS3, cow.BackendXFS, cow.BackendJFS, cow.BackendHybrid} {
+	for _, backend := range []string{preferred, cow.BackendS3, cow.BackendXFS, cow.BackendJFS, cow.BackendCubestor} {
 		backend = strings.TrimSpace(backend)
 		if backend == "" {
 			continue
@@ -1220,7 +1220,7 @@ var deactivateSnapshotMemoryForFn = storage.DeactivateObjectFor
 
 const asyncDetachSnapshotMemoryTimeout = 30 * time.Second
 
-// detachPausedTombstoneMemoryAsync detaches the origin node's hybrid pause
+// detachPausedTombstoneMemoryAsync detaches the origin node's cubestor pause
 // snapshot memory device in the background after a cross-node Resume drops the
 // PAUSED tombstone, keeping the Resume RPC off the detach critical path.
 func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend, snapID, excludeSandboxID string) {
@@ -1235,7 +1235,7 @@ func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend,
 	}()
 }
 
-// bestEffortDetachSnapshotMemory detaches a hybrid pause snapshot's memory
+// bestEffortDetachSnapshotMemory detaches a cubestor pause snapshot's memory
 // block device on this node once no remaining live sandbox references snapID.
 // Base templates and runtime snapshots stay attached for warm reuse; pause
 // snapshots moved to another node via cross-node Resume are detached here
@@ -1246,11 +1246,11 @@ func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, s
 	if snapID == "" {
 		return
 	}
-	if !storage.IsHybridBackend(backend) {
-		if _, used := lookupPauseCatalog(snapID, backend); !storage.IsHybridBackend(used) {
+	if !storage.IsCubestorBackend(backend) {
+		if _, used := lookupPauseCatalog(snapID, backend); !storage.IsCubestorBackend(used) {
 			return
 		}
-		backend = cow.BackendHybrid
+		backend = cow.BackendCubestor
 	}
 	for _, other := range s.listCubeboxes() {
 		if other == nil || other.ID == excludeSandboxID {
@@ -1283,6 +1283,6 @@ func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, s
 		memKind = storage.CowKindSnapshot
 	}
 	if err := deactivateSnapshotMemoryForFn(ctx, backend, memVol, memKind); err != nil {
-		log.G(ctx).Warnf("detach hybrid snapshot memory %s (snap=%s) failed: %v", memVol, snapID, err)
+		log.G(ctx).Warnf("detach cubestor snapshot memory %s (snap=%s) failed: %v", memVol, snapID, err)
 	}
 }

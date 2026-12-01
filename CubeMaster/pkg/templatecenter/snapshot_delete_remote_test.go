@@ -14,7 +14,7 @@ import (
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/base/db/models"
 )
 
-// A hybrid snapshot publishes asynchronously: the RPC returns once the data is
+// A cubestor snapshot publishes asynchronously: the RPC returns once the data is
 // durable locally, then a background merge copies the local overlay into the
 // shared image. Deleting during that window would either fail on the publisher's
 // exclusive lock ("cubestorcli ... is in use") or remove a volume mid-copy, so
@@ -27,7 +27,7 @@ func TestDeleteSnapshotRefusesWhileRemotePublishing(t *testing.T) {
 		constants.RemoteStatusPending,
 		constants.RemoteStatusRunning,
 	} {
-		rec := &models.SnapshotRecord{Backend: constants.SnapshotBackendHybrid, RemoteStatus: status}
+		rec := &models.SnapshotRecord{Backend: constants.SnapshotBackendCubestor, RemoteStatus: status}
 		err := ensureSnapshotRemoteSettled(rec, "snap-publishing")
 		require.Error(t, err, "remote_status=%s must block delete", status)
 		require.True(t, errors.Is(err, ErrTemplateAttemptInProgress), "got %v", err)
@@ -45,7 +45,7 @@ func TestDeleteSnapshotAllowsSettledRemoteStates(t *testing.T) {
 		constants.RemoteStatusFailed,
 		"", // rows predating remote tracking
 	} {
-		rec := &models.SnapshotRecord{Backend: constants.SnapshotBackendHybrid, RemoteStatus: status}
+		rec := &models.SnapshotRecord{Backend: constants.SnapshotBackendCubestor, RemoteStatus: status}
 		require.NoError(t, ensureSnapshotRemoteSettled(rec, "snap-settled"),
 			"remote_status=%q must allow delete", status)
 	}

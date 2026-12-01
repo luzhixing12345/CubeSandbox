@@ -40,7 +40,7 @@ func installCleanupTemplateTestHooks(t *testing.T) {
 }
 
 func TestCleanupTemplateKeepsLivePauseAndHonorLiveFalseDeletes(t *testing.T) {
-	for _, backend := range []string{"xfs", "hybrid"} {
+	for _, backend := range []string{"xfs", "cubestor"} {
 		t.Run(backend, func(t *testing.T) {
 			installCleanupTemplateTestHooks(t)
 			snap := "snap-keep-reg-0000000000000001"

@@ -1103,7 +1103,7 @@ func bindAppSnapshotTemplateReplica(ctx context.Context, templateID string, reqI
 
 // sharedJFSTemplate reports whether templateReq is an AppSnapshot template
 // stored on a backend whose template objects live in the remote tree every
-// node mounts (jfs, hybrid): built once, then readable from any node. User
+// node mounts (jfs, cubestor): built once, then readable from any node. User
 // snapshots keep their own cross-node rules.
 func sharedJFSTemplate(templateReq *types.CreateCubeSandboxReq, kind string) bool {
 	if templateReq == nil || strings.EqualFold(kind, templatecenter.TemplateKindSnapshot) {

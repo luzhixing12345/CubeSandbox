@@ -114,7 +114,7 @@ func checkCommitSnapshotDestination(ctx context.Context, backend, snapshotID str
 	// discovery. S3 retains the preflight because some create paths resolve and
 	// reuse existing writable lvols.
 	// Hybrid clone also atomically rejects existing destinations.
-	if cow.IsReflinkBackend(backend) || backend == cow.BackendHybrid {
+	if cow.IsReflinkBackend(backend) || backend == cow.BackendCubestor {
 		return nil
 	}
 	// Include work and sealed objects: S3 may resolve an existing writable

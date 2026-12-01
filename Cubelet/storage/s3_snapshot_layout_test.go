@@ -118,9 +118,9 @@ func TestVerifyShimSpecDirLinkDoesNotMutateDirectory(t *testing.T) {
 
 func TestIsSharedSnapshotPath(t *testing.T) {
 	t.Parallel()
-	hybridShared := filepath.Join(HybridStorageRoot(), SnapshotKindPause, "snap-1")
-	if !IsSharedSnapshotPath(hybridShared) {
-		t.Fatalf("expected %q to be detected as shared", hybridShared)
+	cubestorShared := filepath.Join(CubestorSharedRoot(), SnapshotKindPause, "snap-1")
+	if !IsSharedSnapshotPath(cubestorShared) {
+		t.Fatalf("expected %q to be detected as shared", cubestorShared)
 	}
 	localPath := filepath.Join(t.TempDir(), "snapshots", "snap-1")
 	if IsSharedSnapshotPath(localPath) {

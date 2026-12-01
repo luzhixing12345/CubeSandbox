@@ -16,7 +16,7 @@ import (
 	"github.com/tencentcloud/CubeSandbox/Cubelet/storage/cow"
 )
 
-// hybridPublisher implements [cow.Uploader] for the hybrid backend.
+// cubestorPublisher implements [cow.Uploader] for the cubestor backend.
 //
 // Hybrid keeps a volume in two layers: the local XFS overlay holds every page
 // the guest wrote, and the shared JuiceFS image holds the baseline those writes
@@ -28,14 +28,14 @@ import (
 // background while Master polls UploadStatus. Hybrid's JuiceFS mount must
 // disable writeback: cubestorcli sync fsyncs the shared image before returning,
 // and only then may UploadStatus report that object storage publication is ready.
-type hybridPublisher struct {
+type cubestorPublisher struct {
 	store *HybridStore
 
 	mu     sync.Mutex
-	states map[string]*hybridPublishState
+	states map[string]*cubestorPublishState
 }
 
-type hybridPublishState struct {
+type cubestorPublishState struct {
 	done      chan struct{}
 	started   time.Time
 	finished  time.Time
@@ -49,19 +49,19 @@ type hybridPublishState struct {
 	busyRetries int
 }
 
-func newHybridPublisher(store *HybridStore) *hybridPublisher {
-	return &hybridPublisher{store: store, states: make(map[string]*hybridPublishState)}
+func newCubestorPublisher(store *HybridStore) *cubestorPublisher {
+	return &cubestorPublisher{store: store, states: make(map[string]*cubestorPublishState)}
 }
 
 // Upload starts publishing the package in the background and returns
 // immediately. RemoteUUIDs are only known after the merge, so the reply carries
 // the object names the caller can already reference.
-func (p *hybridPublisher) Upload(ctx context.Context, snapshotID string) (*cow.RemoteUUIDs, error) {
+func (p *cubestorPublisher) Upload(ctx context.Context, snapshotID string) (*cow.RemoteUUIDs, error) {
 	id := strings.TrimSpace(snapshotID)
 	if id == "" {
 		return nil, fmt.Errorf("snapshot_id is required")
 	}
-	uuids, err := hybridPackageFiles(ctx, id)
+	uuids, err := cubestorPackageFiles(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -69,17 +69,17 @@ func (p *hybridPublisher) Upload(ctx context.Context, snapshotID string) (*cow.R
 	return uuids, nil
 }
 
-const hybridPublishStateTTL = 10 * time.Minute
+const cubestorPublishStateTTL = 10 * time.Minute
 
 // start launches one background publish per snapshot id. A second call for the
 // same id joins the running one instead of queueing another merge.
-func (p *hybridPublisher) start(id string) {
+func (p *cubestorPublisher) start(id string) {
 	now := time.Now()
 	p.mu.Lock()
 	// Evict finished states past TTL so a long-lived Cubelet does not leak map
 	// entries across tens of thousands of snapshots/pauses.
 	for oldID, oldState := range p.states {
-		if oldID != id && !oldState.finished.IsZero() && now.Sub(oldState.finished) > hybridPublishStateTTL {
+		if oldID != id && !oldState.finished.IsZero() && now.Sub(oldState.finished) > cubestorPublishStateTTL {
 			delete(p.states, oldID)
 		}
 	}
@@ -87,14 +87,14 @@ func (p *hybridPublisher) start(id string) {
 		p.mu.Unlock()
 		return
 	}
-	state := &hybridPublishState{done: make(chan struct{}), started: now}
+	state := &cubestorPublishState{done: make(chan struct{}), started: now}
 	p.states[id] = state
 	p.mu.Unlock()
 
 	go func() {
 		// Deliberately detached from the request context: the snapshot RPC has
 		// already returned, so its context is cancelled.
-		ctx, cancel := context.WithTimeout(context.Background(), hybridPublishTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), cubestorPublishTimeout)
 		defer cancel()
 		// A busy object is not a failure: another export (usually a restore
 		// mapping this package's memory) still holds its overlay lock, and
@@ -102,7 +102,7 @@ func (p *hybridPublisher) start(id string) {
 		// remote_status in progress, which is what Master polls.
 		for {
 			err := p.publish(ctx, id)
-			if err == nil || !errors.Is(err, errHybridPublishBusy) {
+			if err == nil || !errors.Is(err, errCubestorPublishBusy) {
 				p.mu.Lock()
 				state.err = err
 				p.mu.Unlock()
@@ -112,7 +112,7 @@ func (p *hybridPublisher) start(id string) {
 					// trace once the row is cleaned up.
 					log.G(ctx).WithFields(map[string]interface{}{
 						"snapshot_id": id,
-					}).Errorf("hybrid publish failed: %v", err)
+					}).Errorf("cubestor publish failed: %v", err)
 				}
 				break
 			}
@@ -121,15 +121,15 @@ func (p *hybridPublisher) start(id string) {
 			p.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				wrapped := fmt.Errorf("publish %s still busy after %s: %w", id, hybridPublishTimeout, ctx.Err())
+				wrapped := fmt.Errorf("publish %s still busy after %s: %w", id, cubestorPublishTimeout, ctx.Err())
 				p.mu.Lock()
 				state.err = wrapped
 				p.mu.Unlock()
 				log.G(ctx).WithFields(map[string]interface{}{
 					"snapshot_id": id,
-				}).Errorf("hybrid publish failed: %v", wrapped)
+				}).Errorf("cubestor publish failed: %v", wrapped)
 				goto done
-			case <-time.After(hybridPublishBusyRetry):
+			case <-time.After(cubestorPublishBusyRetry):
 			}
 		}
 	done:
@@ -142,8 +142,8 @@ func (p *hybridPublisher) start(id string) {
 
 // publish merges every object of the package from the local overlay into the
 // shared image, in the order the package was assembled.
-func (p *hybridPublisher) publish(ctx context.Context, snapshotID string) error {
-	names, err := hybridPackageObjectNames(ctx, snapshotID)
+func (p *cubestorPublisher) publish(ctx context.Context, snapshotID string) error {
+	names, err := cubestorPackageObjectNames(ctx, snapshotID)
 	if err != nil {
 		return err
 	}
@@ -154,13 +154,13 @@ func (p *hybridPublisher) publish(ctx context.Context, snapshotID string) error 
 		log.G(ctx).WithFields(map[string]interface{}{
 			"snapshot_id": snapshotID,
 			"volume":      name,
-		}).Infof("hybrid publish: %s is in the shared image", name)
+		}).Infof("cubestor publish: %s is in the shared image", name)
 	}
-	return publishHybridMetadata(ctx, snapshotID)
+	return publishCubestorMetadata(ctx, snapshotID)
 }
 
 // UploadStatus reports the merge progress for Master's remote_status poller.
-func (p *hybridPublisher) UploadStatus(ctx context.Context, snapshotID string) (*cow.RemoteStatus, error) {
+func (p *cubestorPublisher) UploadStatus(ctx context.Context, snapshotID string) (*cow.RemoteStatus, error) {
 	id := strings.TrimSpace(snapshotID)
 	if id == "" {
 		return nil, fmt.Errorf("snapshot_id is required")
@@ -221,8 +221,8 @@ func (p *hybridPublisher) UploadStatus(ctx context.Context, snapshotID string) (
 // sync` sets `CLEAN | FULL` only after every page and bitmap is durable.
 // Publishing metadata last means a published manifest implies published
 // volumes, so one metadata probe replaces a per-volume header scan.
-func (p *hybridPublisher) alreadyPublished(ctx context.Context, snapshotID string) (bool, error) {
-	names, err := hybridPackageObjectNames(ctx, snapshotID)
+func (p *cubestorPublisher) alreadyPublished(ctx context.Context, snapshotID string) (bool, error) {
+	names, err := cubestorPackageObjectNames(ctx, snapshotID)
 	if err != nil {
 		return false, err
 	}
@@ -245,18 +245,18 @@ func (p *hybridPublisher) alreadyPublished(ctx context.Context, snapshotID strin
 			return false, nil
 		}
 	}
-	return hybridMetadataPublished(ctx, snapshotID)
+	return cubestorMetadataPublished(ctx, snapshotID)
 }
 
-// hybridPackageObjectNames returns the data volumes a hybrid snapshot package
+// cubestorPackageObjectNames returns the data volumes a cubestor snapshot package
 // consists of: the rootfs generation and its memory image.
-func hybridPackageObjectNames(ctx context.Context, snapshotID string) ([]string, error) {
-	entry, err := GetLocalSnapshotFor(ctx, cow.BackendHybrid, snapshotID)
+func cubestorPackageObjectNames(ctx context.Context, snapshotID string) ([]string, error) {
+	entry, err := GetLocalSnapshotFor(ctx, cow.BackendCubestor, snapshotID)
 	if err != nil {
 		return nil, err
 	}
 	if entry == nil {
-		return nil, fmt.Errorf("hybrid package %s: %w", snapshotID, ErrSnapshotCatalogNotFound)
+		return nil, fmt.Errorf("cubestor package %s: %w", snapshotID, ErrSnapshotCatalogNotFound)
 	}
 	names := make([]string, 0, 2)
 	for _, name := range []string{strings.TrimSpace(entry.RootfsVol), strings.TrimSpace(entry.MemoryVol)} {
@@ -265,13 +265,13 @@ func hybridPackageObjectNames(ctx context.Context, snapshotID string) ([]string,
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("hybrid package %s names no volumes", snapshotID)
+		return nil, fmt.Errorf("cubestor package %s names no volumes", snapshotID)
 	}
 	return names, nil
 }
 
-func hybridPackageFiles(ctx context.Context, snapshotID string) (*cow.RemoteUUIDs, error) {
-	names, err := hybridPackageObjectNames(ctx, snapshotID)
+func cubestorPackageFiles(ctx context.Context, snapshotID string) (*cow.RemoteUUIDs, error) {
+	names, err := cubestorPackageObjectNames(ctx, snapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -285,39 +285,39 @@ func firstOr(names []string, i int) string {
 	return ""
 }
 
-const hybridPublishTimeout = 30 * time.Minute
+const cubestorPublishTimeout = 30 * time.Minute
 
-// hybridPublishBusyRetry spaces out retries while an export still holds the
+// cubestorPublishBusyRetry spaces out retries while an export still holds the
 // object. A restore attaches its memory right before mapping it and detaches it
 // when the sandbox is destroyed, so the wait can legitimately be long; the
 // publish is idempotent and costs one `devices` call per tick.
-const hybridPublishBusyRetry = 2 * time.Second
+const cubestorPublishBusyRetry = 2 * time.Second
 
-// hybridPublishers keeps one publisher per HybridStore so a snapshot upload and
+// cubestorPublishers keeps one publisher per HybridStore so a snapshot upload and
 // the status poll that follows it observe the same in-flight state.
-var hybridPublishers sync.Map // *HybridStore -> *hybridPublisher
+var cubestorPublishers sync.Map // *HybridStore -> *cubestorPublisher
 
-// hybridUploaderFor returns the [cow.Uploader] for the live hybrid Store.
-func hybridUploaderFor() (cow.Uploader, error) {
-	store, err := requireCowStoreFor(cow.BackendHybrid)
+// cubestorUploaderFor returns the [cow.Uploader] for the live cubestor Store.
+func cubestorUploaderFor() (cow.Uploader, error) {
+	store, err := requireCowStoreFor(cow.BackendCubestor)
 	if err != nil {
 		return nil, err
 	}
-	hybrid, ok := store.(*HybridStore)
-	if !ok || hybrid == nil {
-		return nil, errHybridPublishNotConfigured
+	cubestor, ok := store.(*HybridStore)
+	if !ok || cubestor == nil {
+		return nil, errCubestorPublishNotConfigured
 	}
-	if cached, ok := hybridPublishers.Load(hybrid); ok {
-		return cached.(*hybridPublisher), nil
+	if cached, ok := cubestorPublishers.Load(cubestor); ok {
+		return cached.(*cubestorPublisher), nil
 	}
-	publisher := newHybridPublisher(hybrid)
-	actual, _ := hybridPublishers.LoadOrStore(hybrid, publisher)
-	return actual.(*hybridPublisher), nil
+	publisher := newCubestorPublisher(cubestor)
+	actual, _ := cubestorPublishers.LoadOrStore(cubestor, publisher)
+	return actual.(*cubestorPublisher), nil
 }
 
-var errHybridPublishNotConfigured = errors.New("hybrid publisher is not configured")
+var errCubestorPublishNotConfigured = errors.New("cubestor publisher is not configured")
 
-func (p *hybridPublisher) forget(id string) {
+func (p *cubestorPublisher) forget(id string) {
 	p.mu.Lock()
 	if st := p.states[id]; st != nil && !st.finished.IsZero() {
 		delete(p.states, id)
@@ -325,19 +325,19 @@ func (p *hybridPublisher) forget(id string) {
 	p.mu.Unlock()
 }
 
-// forgetHybridSnapshotPublish removes a completed publish entry when the
+// forgetCubestorSnapshotPublish removes a completed publish entry when the
 // snapshot is cleaned up so p.states does not grow unboundedly.
-func forgetHybridSnapshotPublish(id string) {
+func forgetCubestorSnapshotPublish(id string) {
 	if localStorage == nil {
 		return
 	}
-	hybrid, ok := localStorage.hybridManager.(*HybridStore)
-	if !ok || hybrid == nil {
+	cubestor, ok := localStorage.cubestorManager.(*HybridStore)
+	if !ok || cubestor == nil {
 		return
 	}
-	cached, ok := hybridPublishers.Load(hybrid)
+	cached, ok := cubestorPublishers.Load(cubestor)
 	if !ok {
 		return
 	}
-	cached.(*hybridPublisher).forget(id)
+	cached.(*cubestorPublisher).forget(id)
 }

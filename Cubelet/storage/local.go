@@ -73,7 +73,7 @@ type local struct {
 	s3CowEngine          *cubecow.Engine
 	cowManager           cowVolumeManager // XFS / xfscow Store (reflink handle)
 	s3CowManager         cowVolumeManager // S3 Store (s3 cubecow handle)
-	hybridManager        cowVolumeManager // cubestor/nbdkit local-XFS overlay Store
+	cubestorManager      cowVolumeManager // cubestor/nbdkit local-XFS overlay Store
 	s3InitCancel         context.CancelFunc
 	s3DeprecationOnce    sync.Once
 	jfsInitMu            sync.Mutex // serializes jfs handle initialization and close
@@ -279,7 +279,7 @@ func (l *local) refreshCowPaths(info *StorageInfo) error {
 		return nil
 	}
 	backend := storageBackendFromInfo(info)
-	if IsS3Backend(backend) || backend == cow.BackendHybrid {
+	if IsS3Backend(backend) || backend == cow.BackendCubestor {
 		// Dynamically attached backends hand out transient device paths. A
 		// stale /dev/nvmeXn1 or /dev/nbdN can later belong to another object,
 		// and resolving every recorded object here would exhaust devices.
@@ -498,12 +498,12 @@ func (l *local) loopUpdateStatus(context context.Context) {
 func (l *local) Close() error {
 	l.stopS3CowInitLoop()
 	var closeErr error
-	if hybrid, ok := l.hybridManager.(*HybridStore); ok && hybrid != nil {
-		if err := hybrid.Close(context.Background()); err != nil {
+	if cubestor, ok := l.cubestorManager.(*HybridStore); ok && cubestor != nil {
+		if err := cubestor.Close(context.Background()); err != nil {
 			closeErr = errors.Join(closeErr, err)
 		}
 	}
-	l.hybridManager = nil
+	l.cubestorManager = nil
 	if l.cowEngine != nil {
 		l.cowEngine.Close()
 		l.cowEngine = nil
@@ -788,12 +788,12 @@ func (l *local) Init(ctx context.Context, opts *workflow.InitInfo) error {
 		if err := l.ensureCowManager(); err != nil {
 			return err
 		}
-		if l.config.Cow.Hybrid.Enable {
-			hybrid, err := newHybridStore(l.config)
+		if l.config.Cow.Cubestor.Enable {
+			cubestor, err := newCubestorStore(l.config)
 			if err != nil {
-				return fmt.Errorf("reinitialize hybrid storage: %w", err)
+				return fmt.Errorf("reinitialize cubestor storage: %w", err)
 			}
-			l.hybridManager = hybrid
+			l.cubestorManager = cubestor
 		}
 		l.startS3CowInitLoop(ctx)
 	} else {
@@ -1441,14 +1441,14 @@ func (l *local) storeForBackend(backend string) (cow.Store, error) {
 			return nil, ErrJFSNotConfigured
 		}
 		return nil, ErrJFSNotReady
-	case cow.BackendHybrid:
-		if l.hybridManager != nil {
-			return l.hybridManager, nil
+	case cow.BackendCubestor:
+		if l.cubestorManager != nil {
+			return l.cubestorManager, nil
 		}
-		if l.config == nil || !l.config.Cow.Hybrid.Enable {
-			return nil, ErrHybridNotConfigured
+		if l.config == nil || !l.config.Cow.Cubestor.Enable {
+			return nil, ErrCubestorNotConfigured
 		}
-		return nil, ErrHybridNotReady
+		return nil, ErrCubestorNotReady
 	default:
 		if l.cowManager != nil {
 			return l.cowManager, nil
@@ -1466,14 +1466,14 @@ func (l *local) storeForBackend(backend string) (cow.Store, error) {
 			return nil, ErrS3NotReady
 		}
 		return l.s3CowManager, nil
-	case cow.BackendHybrid:
-		if l.hybridManager == nil {
-			if l.config == nil || !l.config.Cow.Hybrid.Enable {
-				return nil, ErrHybridNotConfigured
+	case cow.BackendCubestor:
+		if l.cubestorManager == nil {
+			if l.config == nil || !l.config.Cow.Cubestor.Enable {
+				return nil, ErrCubestorNotConfigured
 			}
-			return nil, ErrHybridNotReady
+			return nil, ErrCubestorNotReady
 		}
-		return l.hybridManager, nil
+		return l.cubestorManager, nil
 	default:
 		if l.cowManager == nil {
 			return nil, fmt.Errorf("xfs cow store is not initialized")

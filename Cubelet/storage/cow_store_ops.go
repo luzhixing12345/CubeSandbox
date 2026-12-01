@@ -35,7 +35,7 @@ func requireCowStore() (cow.Store, error) {
 
 // requireCowStoreFor returns the [cow.Store] for the given backend type.
 // Only XFS needs the default cubecow manager; independently initialized
-// backends such as S3, JFS and hybrid must not be blocked on that handle.
+// backends such as S3, JFS and cubestor must not be blocked on that handle.
 func requireCowStoreFor(backend string) (cow.Store, error) {
 	if localStorage == nil {
 		return nil, fmt.Errorf("storage is not initialized")
@@ -121,8 +121,8 @@ func requireCowUploader(backend string) (cow.Uploader, error) {
 	if normalized == cow.BackendJFS {
 		return jfsUploader{}, nil
 	}
-	if normalized == cow.BackendHybrid {
-		return hybridUploaderFor()
+	if normalized == cow.BackendCubestor {
+		return cubestorUploaderFor()
 	}
 	if normalized != cow.BackendS3 {
 		return noopUploader{}, nil
@@ -411,7 +411,7 @@ func PublishTemplateMemory(ctx context.Context, name string) error {
 // PublishTemplateMemoryFor is [PublishTemplateMemory] on the Store for backend.
 //
 // Template construction is the only caller: runtime snapshots publish through
-// the background hybridPublisher instead. A backend that does not layer a local
+// the background cubestorPublisher instead. A backend that does not layer a local
 // overlay over a shared store has nothing to publish and returns nil.
 func PublishTemplateMemoryFor(ctx context.Context, backend, name string) error {
 	store, err := requireCowStoreFor(backend)

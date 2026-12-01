@@ -23,7 +23,7 @@ const (
 // The daemon PID (when recorded), frontend endpoint and export name identify a
 // binding. A nonzero device size alone cannot distinguish a reused NBD or NVMe
 // slot pointing at a different object.
-type hybridDeviceIdentity struct {
+type cubestorDeviceIdentity struct {
 	PID       string
 	Socket    string
 	Name      string
@@ -76,7 +76,7 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-func parseHybridDeviceBase(base string) (kind, ctrl string, ok bool) {
+func parseCubestorDeviceBase(base string) (kind, ctrl string, ok bool) {
 	if rest, found := strings.CutPrefix(base, "nbd"); found {
 		if _, err := strconv.ParseUint(rest, 10, 32); err == nil {
 			return "nbd", "", true
@@ -92,20 +92,20 @@ func parseHybridDeviceBase(base string) (kind, ctrl string, ok bool) {
 	return "", "", false
 }
 
-func parseHybridDevicePath(device string) (kind, base, ctrl string, ok bool) {
+func parseCubestorDevicePath(device string) (kind, base, ctrl string, ok bool) {
 	if filepath.Dir(device) != "/dev" {
 		return "", "", "", false
 	}
 	base = filepath.Base(device)
-	kind, ctrl, ok = parseHybridDeviceBase(base)
+	kind, ctrl, ok = parseCubestorDeviceBase(base)
 	return kind, base, ctrl, ok
 }
 
-func (s *HybridStore) deviceIdentity(device string) (hybridDeviceIdentity, error) {
+func (s *HybridStore) deviceIdentity(device string) (cubestorDeviceIdentity, error) {
 	if s.readDevice != nil {
 		return s.readDevice(device)
 	}
-	return readHybridDeviceIdentity(os.ReadFile, device)
+	return readCubestorDeviceIdentity(os.ReadFile, device)
 }
 
 func (s *HybridStore) deviceSizeBytes(device string) (uint64, error) {
@@ -115,17 +115,17 @@ func (s *HybridStore) deviceSizeBytes(device string) (uint64, error) {
 			return 0, err
 		}
 		if id.SizeBytes == 0 {
-			return 0, fmt.Errorf("hybrid device %s has zero size", device)
+			return 0, fmt.Errorf("cubestor device %s has zero size", device)
 		}
 		return id.SizeBytes, nil
 	}
-	return readHybridDeviceSizeBytes(os.ReadFile, device)
+	return readCubestorDeviceSizeBytes(os.ReadFile, device)
 }
 
-func readHybridDeviceSizeBytes(read func(string) ([]byte, error), device string) (uint64, error) {
-	_, base, _, ok := parseHybridDevicePath(device)
+func readCubestorDeviceSizeBytes(read func(string) ([]byte, error), device string) (uint64, error) {
+	_, base, _, ok := parseCubestorDevicePath(device)
 	if !ok {
-		return 0, fmt.Errorf("invalid hybrid block device %q", device)
+		return 0, fmt.Errorf("invalid cubestor block device %q", device)
 	}
 	size, err := read(filepath.Join("/sys/block", base, "size"))
 	if err != nil {
@@ -133,18 +133,18 @@ func readHybridDeviceSizeBytes(read func(string) ([]byte, error), device string)
 	}
 	sectors, err := strconv.ParseUint(strings.TrimSpace(string(size)), 10, 64)
 	if err != nil || sectors == 0 {
-		return 0, fmt.Errorf("hybrid block device %s is not attached", device)
+		return 0, fmt.Errorf("cubestor block device %s is not attached", device)
 	}
 	return sectors * 512, nil
 }
 
-func readHybridDeviceIdentity(read func(string) ([]byte, error), device string) (hybridDeviceIdentity, error) {
-	var id hybridDeviceIdentity
-	kind, base, ctrl, ok := parseHybridDevicePath(device)
+func readCubestorDeviceIdentity(read func(string) ([]byte, error), device string) (cubestorDeviceIdentity, error) {
+	var id cubestorDeviceIdentity
+	kind, base, ctrl, ok := parseCubestorDevicePath(device)
 	if !ok {
-		return id, fmt.Errorf("invalid hybrid block device %q", device)
+		return id, fmt.Errorf("invalid cubestor block device %q", device)
 	}
-	sizeBytes, err := readHybridDeviceSizeBytes(read, device)
+	sizeBytes, err := readCubestorDeviceSizeBytes(read, device)
 	if err != nil {
 		return id, err
 	}
@@ -160,7 +160,7 @@ func readHybridDeviceIdentity(read func(string) ([]byte, error), device string) 
 //
 //	v1: 1|<endpoint>|<export>|<plugin>|<local_dir>
 //	v2: 2|<endpoint>|<export>|<plugin>|<local_dir>|<daemon_pid>
-func readNBDDeviceIdentity(read func(string) ([]byte, error), base string, id hybridDeviceIdentity) (hybridDeviceIdentity, error) {
+func readNBDDeviceIdentity(read func(string) ([]byte, error), base string, id cubestorDeviceIdentity) (cubestorDeviceIdentity, error) {
 	bindPath := filepath.Join(cubestorNbdBindDir, base)
 	raw, err := read(bindPath)
 	if err != nil {
@@ -214,7 +214,7 @@ func splitCubestorBindingFields(text string) ([]string, bool) {
 	return fields, true
 }
 
-func readNVMeDeviceIdentity(read func(string) ([]byte, error), ctrl string, id hybridDeviceIdentity) (hybridDeviceIdentity, error) {
+func readNVMeDeviceIdentity(read func(string) ([]byte, error), ctrl string, id cubestorDeviceIdentity) (cubestorDeviceIdentity, error) {
 	sys := filepath.Join("/sys/class/nvme", ctrl)
 	rawNQN, err := read(filepath.Join(sys, "subsysnqn"))
 	if err != nil {

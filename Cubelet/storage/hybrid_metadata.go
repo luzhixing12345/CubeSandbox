@@ -19,11 +19,11 @@ import (
 	"github.com/tencentcloud/CubeSandbox/Cubelet/storage/cow"
 )
 
-const hybridMetadataMarker = ".metadata-published"
+const cubestorMetadataMarker = ".metadata-published"
 
-// HybridLocalStorageRoot is outside the flat cubestor image directory.
-func HybridLocalStorageRoot() string {
-	return filepath.Join(CubeletStorageWorkPath(), cow.BackendHybrid, "packages")
+// CubestorLocalStorageRoot is outside the flat cubestor image directory.
+func CubestorLocalStorageRoot() string {
+	return filepath.Join(CubeletStorageWorkPath(), cow.BackendCubestor, "packages")
 }
 
 func pathWithin(root, path string) bool {
@@ -31,11 +31,11 @@ func pathWithin(root, path string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
-func hybridCatalogPresent(entry *SnapshotCatalogEntry) bool {
+func cubestorCatalogPresent(entry *SnapshotCatalogEntry) bool {
 	// Only stat local package catalogs so an external local-cache eviction
 	// falls back to the shared catalog; shared catalog cache hits must not
 	// pay a JuiceFS FUSE stat on every lookup.
-	if !pathWithin(HybridLocalStorageRoot(), entry.MetaDir) {
+	if !pathWithin(CubestorLocalStorageRoot(), entry.MetaDir) {
 		return true
 	}
 	_, err := os.Stat(filepath.Join(entry.MetaDir, snapshotCatalogFileName))
@@ -44,14 +44,14 @@ func hybridCatalogPresent(entry *SnapshotCatalogEntry) bool {
 
 // Catalog paths refer to the copy actually found, not the producing node's
 // absolute paths. This also supports shared-only legacy packages.
-func rebaseHybridCatalog(entry *SnapshotCatalogEntry, catalog string) error {
+func rebaseCubestorCatalog(entry *SnapshotCatalogEntry, catalog string) error {
 	entry.MetaDir = filepath.Dir(catalog)
 	entry.SnapshotPath = filepath.Dir(entry.MetaDir)
 	if filepath.Base(entry.SnapshotPath) != entry.SnapshotID {
 		return ErrSnapshotCatalogNotFound // never discover .tmp or publisher staging
 	}
-	if entry.HybridMetadataVersion > 0 && pathWithin(HybridStorageRoot(), entry.SnapshotPath) {
-		body, err := os.ReadFile(filepath.Join(entry.SnapshotPath, hybridMetadataMarker))
+	if entry.CubestorMetadataVersion > 0 && pathWithin(CubestorSharedRoot(), entry.SnapshotPath) {
+		body, err := os.ReadFile(filepath.Join(entry.SnapshotPath, cubestorMetadataMarker))
 		if err != nil || string(body) != entry.SnapshotID {
 			return ErrSnapshotCatalogNotFound
 		}
@@ -59,7 +59,7 @@ func rebaseHybridCatalog(entry *SnapshotCatalogEntry, catalog string) error {
 	return nil
 }
 
-func syncHybridPath(path string) error {
+func syncCubestorPath(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -68,46 +68,46 @@ func syncHybridPath(path string) error {
 	return f.Sync()
 }
 
-func hybridRemoteHome(entry *SnapshotCatalogEntry) string {
-	return filepath.Join(HybridStorageRoot(), normalizeSnapshotKind(entry.Kind), entry.SnapshotID)
+func cubestorRemoteHome(entry *SnapshotCatalogEntry) string {
+	return filepath.Join(CubestorSharedRoot(), normalizeSnapshotKind(entry.Kind), entry.SnapshotID)
 }
 
-func hybridMetadataPublished(ctx context.Context, id string) (bool, error) {
-	entry, err := GetLocalSnapshotFor(ctx, cow.BackendHybrid, id)
+func cubestorMetadataPublished(ctx context.Context, id string) (bool, error) {
+	entry, err := GetLocalSnapshotFor(ctx, cow.BackendCubestor, id)
 	if err != nil {
 		return false, err
 	}
-	if entry.HybridMetadataVersion == 0 {
+	if entry.CubestorMetadataVersion == 0 {
 		return true, nil
 	} // legacy shared metadata
-	body, err := os.ReadFile(filepath.Join(hybridRemoteHome(entry), hybridMetadataMarker))
+	body, err := os.ReadFile(filepath.Join(cubestorRemoteHome(entry), cubestorMetadataMarker))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil && string(body) == id, err
 }
 
-// publishHybridMetadata runs after all data images have been uploaded. Each
+// publishCubestorMetadata runs after all data images have been uploaded. Each
 // file is synced on the writeback-disabled shared mount before the whole
 // package becomes visible through an atomic directory rename.
-func publishHybridMetadata(ctx context.Context, id string) error {
-	entry, err := GetLocalSnapshotFor(ctx, cow.BackendHybrid, id)
+func publishCubestorMetadata(ctx context.Context, id string) error {
+	entry, err := GetLocalSnapshotFor(ctx, cow.BackendCubestor, id)
 	if err != nil {
 		return err
 	}
-	if entry.HybridMetadataVersion == 0 {
+	if entry.CubestorMetadataVersion == 0 {
 		return nil
 	}
 	if err := pathutil.ValidateSafeID(id); err != nil {
 		return err
 	}
-	ready, err := hybridMetadataPublished(ctx, id)
+	ready, err := cubestorMetadataPublished(ctx, id)
 	if err != nil || ready {
 		return err
 	}
-	src, dst := entry.SnapshotPath, hybridRemoteHome(entry)
-	if !pathWithin(HybridLocalStorageRoot(), src) {
-		return fmt.Errorf("hybrid package %s has no complete local metadata", id)
+	src, dst := entry.SnapshotPath, cubestorRemoteHome(entry)
+	if !pathWithin(CubestorLocalStorageRoot(), src) {
+		return fmt.Errorf("cubestor package %s has no complete local metadata", id)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
@@ -124,7 +124,7 @@ func publishHybridMetadata(ctx context.Context, id string) error {
 		"snapshot_id": id,
 		"staging":     tmp,
 		"destination": dst,
-	}).Info("hybrid metadata publish started")
+	}).Info("cubestor metadata publish started")
 	var dirs []string
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -148,12 +148,12 @@ func publishHybridMetadata(ctx context.Context, id string) error {
 				return err
 			}
 			if filepath.IsAbs(target) || !pathWithin(src, filepath.Join(filepath.Dir(path), target)) {
-				return fmt.Errorf("hybrid metadata link escapes package: %s", path)
+				return fmt.Errorf("cubestor metadata link escapes package: %s", path)
 			}
 			return os.Symlink(target, dest)
 		}
 		if !d.Type().IsRegular() {
-			return fmt.Errorf("unsupported hybrid metadata file: %s", path)
+			return fmt.Errorf("unsupported cubestor metadata file: %s", path)
 		}
 		in, err := os.Open(path)
 		if err != nil {
@@ -186,14 +186,14 @@ func publishHybridMetadata(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, hybridMetadataMarker), []byte(id), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, cubestorMetadataMarker), []byte(id), 0644); err != nil {
 		return err
 	}
-	if err := syncHybridPath(filepath.Join(tmp, hybridMetadataMarker)); err != nil {
+	if err := syncCubestorPath(filepath.Join(tmp, cubestorMetadataMarker)); err != nil {
 		return err
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := syncHybridPath(dirs[i]); err != nil {
+		if err := syncCubestorPath(dirs[i]); err != nil {
 			return err
 		}
 	}
@@ -206,26 +206,26 @@ func publishHybridMetadata(ctx context.Context, id string) error {
 	log.G(ctx).WithFields(map[string]interface{}{
 		"snapshot_id": id,
 		"destination": dst,
-	}).Info("hybrid metadata publish finished")
-	return syncHybridPath(filepath.Dir(dst))
+	}).Info("cubestor metadata publish finished")
+	return syncCubestorPath(filepath.Dir(dst))
 }
 
 // Wait for an in-flight publication before deleting its source objects. Normal
 // Master cleanup arrives after remote ready, but failed commits and pause GC
 // can arrive earlier. Do not let a late publisher resurrect a deleted package.
-func WaitHybridSnapshotPublish(ctx context.Context, id string) error {
+func WaitCubestorSnapshotPublish(ctx context.Context, id string) error {
 	if localStorage == nil {
 		return nil
 	}
-	hybrid, ok := localStorage.hybridManager.(*HybridStore)
-	if !ok || hybrid == nil {
+	cubestor, ok := localStorage.cubestorManager.(*HybridStore)
+	if !ok || cubestor == nil {
 		return nil
 	}
-	cached, ok := hybridPublishers.Load(hybrid)
+	cached, ok := cubestorPublishers.Load(cubestor)
 	if !ok {
 		return nil
 	}
-	p := cached.(*hybridPublisher)
+	p := cached.(*cubestorPublisher)
 	p.mu.Lock()
 	state := p.states[id]
 	p.mu.Unlock()
@@ -240,25 +240,25 @@ func WaitHybridSnapshotPublish(ctx context.Context, id string) error {
 	}
 }
 
-func RemoveHybridSnapshotMetadata(id string) error {
+func RemoveCubestorSnapshotMetadata(id string) error {
 	if err := pathutil.ValidateSafeID(id); err != nil {
 		return err
 	}
 	// Both kinds are checked because retries may have lost the local catalog.
-	for _, root := range catalogKindRoots(cow.BackendHybrid) {
+	for _, root := range catalogKindRoots(cow.BackendCubestor) {
 		dir := filepath.Join(root, id)
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("%w: %s", err, dir)
 		}
 	}
-	DeleteSnapshotCatalogFor(cow.BackendHybrid, id)
-	forgetHybridSnapshotPublish(id)
+	DeleteSnapshotCatalogFor(cow.BackendCubestor, id)
+	forgetCubestorSnapshotPublish(id)
 	return nil
 }
 
 // Persist the small local metadata files, including shim-written metadata.json,
 // before acknowledging a locally recoverable package. Symlinks are not followed.
-func syncHybridMetadataTree(home string) error {
+func syncCubestorMetadataTree(home string) error {
 	var dirs []string
 	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -269,7 +269,7 @@ func syncHybridMetadataTree(home string) error {
 			return nil
 		}
 		if d.Type().IsRegular() {
-			return syncHybridPath(path)
+			return syncCubestorPath(path)
 		}
 		return nil
 	})
@@ -277,9 +277,9 @@ func syncHybridMetadataTree(home string) error {
 		return err
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if err := syncHybridPath(dirs[i]); err != nil {
+		if err := syncCubestorPath(dirs[i]); err != nil {
 			return err
 		}
 	}
-	return syncHybridPath(filepath.Dir(home))
+	return syncCubestorPath(filepath.Dir(home))
 }

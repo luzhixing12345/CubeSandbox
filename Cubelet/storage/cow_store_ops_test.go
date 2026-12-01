@@ -428,25 +428,25 @@ func TestReleaseRollbackReplacedVolumesSkipsNilRootfs(t *testing.T) {
 	require.Empty(t, engine.deactivatedVolumes)
 }
 
-func TestCommitRootfsForVsCommitPauseRootfsForHybridFollow(t *testing.T) {
-	hybridStore, calls := newFakeHybridStore(t)
-	hybridTestImages(t, "sb-1-rootfs-gen0", 8192, hybridStore.localDir, hybridStore.sharedDir)
+func TestCommitRootfsForVsCommitPauseRootfsForCubestorFollow(t *testing.T) {
+	cubestorStore, calls := newFakeCubestorStore(t)
+	cubestorTestImages(t, "sb-1-rootfs-gen0", 8192, cubestorStore.localDir, cubestorStore.sharedDir)
 
 	prev := localStorage
 	t.Cleanup(func() { localStorage = prev })
 	localStorage = &local{
 		config: &Config{
 			StorageBackend: StorageBackendCow,
-			Cow:            CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}},
+			Cow:            CowInlineConfig{Cubestor: CowCubestorUserConfig{Enable: true}},
 		},
-		hybridManager: hybridStore,
+		cubestorManager: cubestorStore,
 	}
 
 	src := &CowSnapshotObject{Name: "sb-1-rootfs-gen0", Kind: cow.KindSnapshot}
-	_, err := CommitRootfsFor(context.Background(), cow.BackendHybrid, src, "snap-live")
+	_, err := CommitRootfsFor(context.Background(), cow.BackendCubestor, src, "snap-live")
 	require.NoError(t, err)
 
-	_, err = CommitPauseRootfsFor(context.Background(), cow.BackendHybrid, src, "snap-pause")
+	_, err = CommitPauseRootfsFor(context.Background(), cow.BackendCubestor, src, "snap-pause")
 	require.NoError(t, err)
 
 	joined := strings.Join(*calls, "\n")
@@ -455,18 +455,18 @@ func TestCommitRootfsForVsCommitPauseRootfsForHybridFollow(t *testing.T) {
 	require.Contains(t, joined, "clone --follow true sb-1-rootfs-gen0 tpl-snap-pause-rootfs")
 }
 
-func TestFlushObjectCacheForDispatchesToHybridAndNoOpsElsewhere(t *testing.T) {
-	hybridStore, calls := newFakeHybridStore(t)
+func TestFlushObjectCacheForDispatchesToCubestorAndNoOpsElsewhere(t *testing.T) {
+	cubestorStore, calls := newFakeCubestorStore(t)
 	mem := "tpl-snap-cache-flush-memory"
-	hybridTestImages(t, mem, 8192, hybridStore.localDir, hybridStore.sharedDir)
-	hybridStore.readDevice = func(device string) (hybridDeviceIdentity, error) {
-		return hybridDeviceIdentity{
+	cubestorTestImages(t, mem, 8192, cubestorStore.localDir, cubestorStore.sharedDir)
+	cubestorStore.readDevice = func(device string) (cubestorDeviceIdentity, error) {
+		return cubestorDeviceIdentity{
 			Name:      mem,
-			Socket:    hybridStore.socketPath,
+			Socket:    cubestorStore.socketPath,
 			SizeBytes: 8192,
 		}, nil
 	}
-	dev, err := hybridStore.ResolveDevPath(context.Background(), mem, cowKindSnapshot)
+	dev, err := cubestorStore.ResolveDevPath(context.Background(), mem, cowKindSnapshot)
 	require.NoError(t, err)
 
 	engine := &fakeCowEngine{}
@@ -475,18 +475,18 @@ func TestFlushObjectCacheForDispatchesToHybridAndNoOpsElsewhere(t *testing.T) {
 	localStorage = &local{
 		config: &Config{
 			StorageBackend: StorageBackendCow,
-			Cow:            CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}},
+			Cow:            CowInlineConfig{Cubestor: CowCubestorUserConfig{Enable: true}},
 		},
-		cowManager:    &XfsCow{engine: engine},
-		hybridManager: hybridStore,
+		cowManager:      &XfsCow{engine: engine},
+		cubestorManager: cubestorStore,
 	}
 
 	*calls = nil
-	require.NoError(t, FlushObjectCacheFor(context.Background(), cow.BackendHybrid, mem, cowKindSnapshot))
+	require.NoError(t, FlushObjectCacheFor(context.Background(), cow.BackendCubestor, mem, cowKindSnapshot))
 	require.Equal(t, []string{"flush --light --device " + dev}, *calls)
-	require.True(t, hybridStore.ownsDevice(mem))
+	require.True(t, cubestorStore.ownsDevice(mem))
 
-	// Non-hybrid stores without cacheFlusher are a no-op.
+	// Non-cubestor stores without cacheFlusher are a no-op.
 	require.NoError(t, FlushObjectCacheFor(context.Background(), cow.BackendXFS, mem, cowKindSnapshot))
 	require.Empty(t, engine.deactivatedVolumes)
 }

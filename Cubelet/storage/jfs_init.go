@@ -280,32 +280,33 @@ func isJFSBackend(backend string) bool {
 	return err == nil && normalized == cow.BackendJFS
 }
 
-func isHybridBackend(backend string) bool {
+func isCubestorBackend(backend string) bool {
 	normalized, err := cow.NormalizeBackend(backend)
-	return err == nil && normalized == cow.BackendHybrid
+	return err == nil && normalized == cow.BackendCubestor
 }
 
-// HybridStorageRoot is the shared root for hybrid package metadata
-// (<shared_dir>/hybrid). It must live on the shared remote directory, not on
-// the local XFS, so every node resolves the same template catalog.
-func HybridStorageRoot() string {
+// CubestorSharedRoot is the shared root for cubestor package metadata. It is
+// the shared remote directory itself: snapshots and pause-snapshots live
+// directly under the mount point. It must live on the shared remote directory,
+// not on the local XFS, so every node resolves the same template catalog.
+func CubestorSharedRoot() string {
 	var cfg *Config
 	if localStorage != nil {
 		cfg = localStorage.config
 	}
-	return cfg.hybridStorageRoot()
+	return cfg.cubestorSharedRoot()
 }
 
-func (c *Config) hybridStorageRoot() string {
-	root := filepath.Join(c.hybridSharedDir(), cow.BackendHybrid)
+func (c *Config) cubestorSharedRoot() string {
+	root := c.cubestorSharedDir()
 	return filepath.Clean(root)
 }
 
-// hybridSharedDir mirrors newHybridStore's default so metadata paths and the
+// cubestorSharedDir mirrors newCubestorStore's default so metadata paths and the
 // cubestor shared image directory always agree.
-func (c *Config) hybridSharedDir() string {
+func (c *Config) cubestorSharedDir() string {
 	if c != nil {
-		if p := strings.TrimSpace(c.Cow.Hybrid.SharedDir); p != "" {
+		if p := strings.TrimSpace(c.Cow.Cubestor.SharedDir); p != "" {
 			return filepath.Clean(p)
 		}
 	}
@@ -316,5 +317,5 @@ func (c *Config) hybridSharedDir() string {
 	if strings.TrimSpace(dataPath) == "" {
 		dataPath = filepath.Join(constants.CubeConfigBasePath, "storage")
 	}
-	return filepath.Join(filepath.Clean(dataPath), cow.BackendHybrid, "remote")
+	return filepath.Join(filepath.Clean(dataPath), cow.BackendCubestor, "remote")
 }

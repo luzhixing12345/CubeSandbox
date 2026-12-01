@@ -73,7 +73,7 @@ func TestPrepareAppSnapshotMemoryClonesTemplateBase(t *testing.T) {
 		})
 
 	memoryObject, snapshotType, err := prepareAppSnapshotMemoryArtifact(
-		context.Background(), log.G(context.Background()), cow.BackendHybrid, "tpl-t", 2<<30,
+		context.Background(), log.G(context.Background()), cow.BackendCubestor, "tpl-t", 2<<30,
 	)
 	require.NoError(t, err)
 	require.Equal(t, snapshotTypeIncremental, snapshotType,
@@ -100,7 +100,7 @@ func TestPrepareAppSnapshotMemoryFallsBackToFullWithoutBase(t *testing.T) {
 		})
 
 	memoryObject, snapshotType, err := prepareAppSnapshotMemoryArtifact(
-		context.Background(), log.G(context.Background()), cow.BackendHybrid, "tpl-t", 2<<30,
+		context.Background(), log.G(context.Background()), cow.BackendCubestor, "tpl-t", 2<<30,
 	)
 	require.NoError(t, err)
 	require.Equal(t, snapshotTypeFull, snapshotType)
@@ -124,7 +124,7 @@ func TestPrepareAppSnapshotMemoryFallsBackWhenCloneFails(t *testing.T) {
 		})
 
 	_, snapshotType, err := prepareAppSnapshotMemoryArtifact(
-		context.Background(), log.G(context.Background()), cow.BackendHybrid, "tpl-t", 2<<30,
+		context.Background(), log.G(context.Background()), cow.BackendCubestor, "tpl-t", 2<<30,
 	)
 	require.NoError(t, err)
 	require.Equal(t, snapshotTypeFull, snapshotType)
@@ -144,7 +144,7 @@ func TestPrepareAppSnapshotMemorySurfacesNameConflict(t *testing.T) {
 		})
 
 	_, _, err := prepareAppSnapshotMemoryArtifact(
-		context.Background(), log.G(context.Background()), cow.BackendHybrid, "tpl-t", 2<<30,
+		context.Background(), log.G(context.Background()), cow.BackendCubestor, "tpl-t", 2<<30,
 	)
 	require.ErrorIs(t, err, storage.ErrCowObjectAlreadyExists)
 }

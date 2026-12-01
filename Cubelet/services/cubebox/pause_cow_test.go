@@ -708,15 +708,15 @@ func TestBestEffortDetachSnapshotMemory(t *testing.T) {
 			MemoryKind: storage.CowKindSnapshot,
 		}, nil
 	}
-	svc.bestEffortDetachSnapshotMemory(context.Background(), "hybrid", snapID, "sb-destroyed")
-	require.Equal(t, []string{"hybrid:tpl-" + snapID + "-memory:snapshot"}, detached)
+	svc.bestEffortDetachSnapshotMemory(context.Background(), "cubestor", snapID, "sb-destroyed")
+	require.Equal(t, []string{"cubestor:tpl-" + snapID + "-memory:snapshot"}, detached)
 
 	// 2. Another live sandbox still restoring from snapID blocks detach.
 	detached = nil
 	other := newCubeboxWithStatusForTest("sb-still-live", cubeboxstore.Status{StartedAt: time.Now().UnixNano()})
 	other.BindRestoreBase(snapID)
 	listCubeboxesForTest = func() []*cubeboxstore.CubeBox { return []*cubeboxstore.CubeBox{other} }
-	svc.bestEffortDetachSnapshotMemory(context.Background(), "hybrid", snapID, "sb-destroyed")
+	svc.bestEffortDetachSnapshotMemory(context.Background(), "cubestor", snapID, "sb-destroyed")
 	require.Empty(t, detached, "must not detach while another live sandbox uses snapID")
 
 	// 3. Base templates remain attached for reuse.
@@ -729,17 +729,17 @@ func TestBestEffortDetachSnapshotMemory(t *testing.T) {
 			MemoryKind: storage.CowKindSnapshot,
 		}, nil
 	}
-	svc.bestEffortDetachSnapshotMemory(context.Background(), "hybrid", "tpl-base-1", "sb-destroyed")
+	svc.bestEffortDetachSnapshotMemory(context.Background(), "cubestor", "tpl-base-1", "sb-destroyed")
 	require.Empty(t, detached, "base templates must stay attached")
 
 	// 4. Catalog miss on snap-* still falls back to deterministic memory volume name.
 	getLocalSnapshotForFn = func(_ context.Context, _, _ string) (*storage.SnapshotCatalogEntry, error) {
 		return nil, storage.ErrSnapshotCatalogNotFound
 	}
-	svc.bestEffortDetachSnapshotMemory(context.Background(), "hybrid", snapID, "sb-destroyed")
-	require.Equal(t, []string{"hybrid:tpl-" + snapID + "-memory:snapshot"}, detached)
+	svc.bestEffortDetachSnapshotMemory(context.Background(), "cubestor", snapID, "sb-destroyed")
+	require.Equal(t, []string{"cubestor:tpl-" + snapID + "-memory:snapshot"}, detached)
 
-	// 5. Non-hybrid backend is a no-op.
+	// 5. Non-cubestor backend is a no-op.
 	detached = nil
 	svc.bestEffortDetachSnapshotMemory(context.Background(), "xfs", snapID, "sb-destroyed")
 	require.Empty(t, detached)
@@ -782,7 +782,7 @@ func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T)
 
 	callerCtx, cancel := context.WithCancel(context.Background())
 	svc := &service{}
-	svc.detachPausedTombstoneMemoryAsync(callerCtx, "hybrid", snapID, "sb-origin")
+	svc.detachPausedTombstoneMemoryAsync(callerCtx, "cubestor", snapID, "sb-origin")
 	// Cancel caller RPC context immediately to verify background detach survives it.
 	cancel()
 	close(release)
@@ -790,7 +790,7 @@ func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T)
 	select {
 	case res := <-done:
 		require.NoError(t, res.ctxErr)
-		require.Equal(t, "hybrid:tpl-"+snapID+"-memory:snapshot", res.target)
+		require.Equal(t, "cubestor:tpl-"+snapID+"-memory:snapshot", res.target)
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for async tombstone memory detach")
 	}

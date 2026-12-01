@@ -76,8 +76,8 @@ func backendDirName(backend string) string {
 		switch normalized {
 		case cow.BackendS3:
 			return cow.BackendS3
-		case cow.BackendHybrid:
-			return cow.BackendHybrid
+		case cow.BackendCubestor:
+			return cow.BackendCubestor
 		}
 	}
 	return cow.BackendXFS
@@ -86,14 +86,14 @@ func backendDirName(backend string) string {
 // BackendStorageRoot is <work>/xfs or <work>/s3, and [JFSStorageRoot] on the
 // JuiceFS mount for jfs.
 //
-// Hybrid captures package metadata on local XFS, then publishes an atomic
+// Cubestor captures package metadata on the local data disk, then publishes an atomic
 // shared copy. Catalog lookup prefers local packages and falls back to shared.
 func BackendStorageRoot(backend string) string {
 	if isJFSBackend(backend) {
 		return JFSStorageRoot()
 	}
-	if isHybridBackend(backend) {
-		return HybridLocalStorageRoot()
+	if isCubestorBackend(backend) {
+		return CubestorLocalStorageRoot()
 	}
 	return filepath.Join(CubeletStorageWorkPath(), backendDirName(backend))
 }
@@ -110,8 +110,8 @@ func SnapshotHome(backend, kind, snapshotID string) string {
 		return ""
 	}
 	// Template builds already publish synchronously; retain their shared layout.
-	if isHybridBackend(backend) && strings.HasPrefix(snapshotID, "tpl-") {
-		return filepath.Join(HybridStorageRoot(), normalizeSnapshotKind(kind), snapshotID)
+	if isCubestorBackend(backend) && strings.HasPrefix(snapshotID, "tpl-") {
+		return filepath.Join(CubestorSharedRoot(), normalizeSnapshotKind(kind), snapshotID)
 	}
 	return filepath.Join(SnapshotKindRoot(backend, kind), snapshotID)
 }
@@ -189,9 +189,9 @@ func IsS3Backend(backend string) bool {
 	return isS3CatalogBackend(backend)
 }
 
-// IsHybridBackend reports whether backend names the Hybrid CoW backend.
-func IsHybridBackend(backend string) bool {
-	return isHybridBackend(backend)
+// IsCubestorBackend reports whether backend names the Cubestor CoW backend.
+func IsCubestorBackend(backend string) bool {
+	return isCubestorBackend(backend)
 }
 
 func catalogKindRoots(backend string) []string {
@@ -199,8 +199,8 @@ func catalogKindRoots(backend string) []string {
 		SnapshotKindRoot(backend, SnapshotKindNormal),
 		SnapshotKindRoot(backend, SnapshotKindPause),
 	}
-	if isHybridBackend(backend) {
-		roots = append(roots, filepath.Join(HybridStorageRoot(), SnapshotKindNormal), filepath.Join(HybridStorageRoot(), SnapshotKindPause))
+	if isCubestorBackend(backend) {
+		roots = append(roots, filepath.Join(CubestorSharedRoot(), SnapshotKindNormal), filepath.Join(CubestorSharedRoot(), SnapshotKindPause))
 	}
 	return roots
 }
@@ -217,7 +217,7 @@ func EnsureShimSpecDirLink(home, specDir string) error {
 }
 
 // VerifyShimSpecDirLink validates that <home>/<specDir> is already exposed for
-// the shim without modifying <home>. Shared snapshot directories (Hybrid remote
+// the shim without modifying <home>. Shared snapshot directories (Cubestor shared
 // and JFS) are published with the link already in place; read/restore paths
 // must never write into them because doing so races concurrent cleanup on
 // another node.
@@ -268,7 +268,7 @@ func inspectShimSpecDirLink(home, specDir string) (bool, error) {
 }
 
 // IsSharedSnapshotPath reports whether path lies inside a cross-node shared
-// snapshot metadata root (Hybrid remote or JFS). Read/recovery/restore paths
+// snapshot metadata root (Cubestor shared or JFS). Read/recovery/restore paths
 // must not create or repair files inside shared directories.
 func IsSharedSnapshotPath(path string) bool {
 	path = strings.TrimSpace(path)
@@ -276,7 +276,7 @@ func IsSharedSnapshotPath(path string) bool {
 		return false
 	}
 	clean := filepath.Clean(path)
-	if isPathWithinRoot(clean, HybridStorageRoot()) {
+	if isPathWithinRoot(clean, CubestorSharedRoot()) {
 		return true
 	}
 	if localStorage != nil && localStorage.config != nil && localStorage.config.Cow.JFS.Enable {

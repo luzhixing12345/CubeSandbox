@@ -520,7 +520,7 @@ func (s *service) AppSnapshot(ctx context.Context, req *cubebox.AppSnapshotReque
 	}
 
 	// A template must be complete in the shared store before it is announced as
-	// READY. Runtime snapshots have the hybridPublisher merging their package in
+	// READY. Runtime snapshots have the cubestorPublisher merging their package in
 	// the background; template construction has nobody, so without this the
 	// memory image would exist only in this node's local XFS overlay. A peer
 	// cloning from the template would then read an empty shared image, and a

@@ -16,10 +16,10 @@ import (
 	"time"
 )
 
-func TestHybridCachedDeviceValidatesBindingIdentity(t *testing.T) {
-	s, calls := newFakeHybridStore(t)
-	id := hybridDeviceIdentity{PID: "20", Socket: s.socketPath, Name: "base"}
-	s.readDevice = func(string) (hybridDeviceIdentity, error) { return id, nil }
+func TestCubestorCachedDeviceValidatesBindingIdentity(t *testing.T) {
+	s, calls := newFakeCubestorStore(t)
+	id := cubestorDeviceIdentity{PID: "20", Socket: s.socketPath, Name: "base"}
+	s.readDevice = func(string) (cubestorDeviceIdentity, error) { return id, nil }
 	s.rememberDevice("base", "/dev/nbd7")
 	if d, e := s.findDevice(context.Background(), "base"); e != nil || d != "/dev/nbd7" {
 		t.Fatalf("%s %v", d, e)
@@ -37,16 +37,16 @@ func TestHybridCachedDeviceValidatesBindingIdentity(t *testing.T) {
 	}
 }
 
-func TestHybridTemplateClonesOverlapAndFencePublisher(t *testing.T) {
+func TestCubestorTemplateClonesOverlapAndFencePublisher(t *testing.T) {
 	for _, suffix := range []string{"memory", "rootfs"} {
 		t.Run(suffix, func(t *testing.T) {
-			testHybridTemplateClonesOverlapAndFencePublisher(t, "tpl-tpl-concurrent-"+suffix)
+			testCubestorTemplateClonesOverlapAndFencePublisher(t, "tpl-tpl-concurrent-"+suffix)
 		})
 	}
 }
 
-func testHybridTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) {
-	s, _ := newFakeHybridStore(t)
+func testCubestorTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) {
+	s, _ := newFakeCubestorStore(t)
 	if err := os.WriteFile(filepath.Join(s.localDir, src), []byte("local"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func testHybridTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) 
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	s.run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return nil, nil
@@ -78,7 +78,7 @@ func testHybridTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) 
 			}
 			return []byte("cloned a -> b\n"), nil
 		case "info":
-			return hybridInfoResponse(args, 8192), nil
+			return cubestorInfoResponse(args, 8192), nil
 		}
 		return nil, fmt.Errorf("unexpected %v", args)
 	}
@@ -116,8 +116,8 @@ func testHybridTemplateClonesOverlapAndFencePublisher(t *testing.T, src string) 
 	}
 }
 
-func TestHybridResolveAttachedSourceDuringClone(t *testing.T) {
-	s, _ := newFakeHybridStore(t)
+func TestCubestorResolveAttachedSourceDuringClone(t *testing.T) {
+	s, _ := newFakeCubestorStore(t)
 	src := "tpl-tpl-concurrent-memory"
 	if _, err := s.ResolveDevPath(context.Background(), src, cowKindSnapshot); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestHybridResolveAttachedSourceDuringClone(t *testing.T) {
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		if stripped := hybridTestArgs(args); len(stripped) > 0 && stripped[0] == "clone" {
+		if stripped := cubestorTestArgs(args); len(stripped) > 0 && stripped[0] == "clone" {
 			close(entered)
 			select {
 			case <-release:
@@ -178,8 +178,8 @@ func TestHybridResolveAttachedSourceDuringClone(t *testing.T) {
 	}
 }
 
-func TestHybridDiscoverySharesOverlappingCalls(t *testing.T) {
-	s, _ := newFakeHybridStore(t)
+func TestCubestorDiscoverySharesOverlappingCalls(t *testing.T) {
+	s, _ := newFakeCubestorStore(t)
 	var calls atomic.Int32
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -210,11 +210,11 @@ func TestHybridDiscoverySharesOverlappingCalls(t *testing.T) {
 }
 
 // A slow upload must not serialize restoration, while deletion remains fenced.
-func TestHybridRestoreDuringPublication(t *testing.T) {
-	s, calls := newFakeHybridStore(t)
+func TestCubestorRestoreDuringPublication(t *testing.T) {
+	s, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-online-memory"
 	for _, dir := range []string{s.localDir, s.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,7 +223,7 @@ func TestHybridRestoreDuringPublication(t *testing.T) {
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		if len(args) >= 1 && args[0] == "sync" {
 			close(started)
 			<-release
@@ -261,15 +261,15 @@ func TestHybridRestoreDuringPublication(t *testing.T) {
 // Reusing an already-attached snapshot memory export must stay off the shared
 // JuiceFS path (`overlay prepare` and `os.Stat` on sharedDir) and must not
 // serialize behind restoreLocks.
-func TestHybridRestoreAttachedMemorySkipsPrepareAndLock(t *testing.T) {
-	s, calls := newFakeHybridStore(t)
+func TestCubestorRestoreAttachedMemorySkipsPrepareAndLock(t *testing.T) {
+	s, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-attached-memory"
-	hybridTestImages(t, name, 8192, s.localDir, s.sharedDir)
-	s.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	cubestorTestImages(t, name, 8192, s.localDir, s.sharedDir)
+	s.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		if device == "/dev/nbd2" {
-			return hybridDeviceIdentity{PID: "123", Socket: s.socketPath, Name: name}, nil
+			return cubestorDeviceIdentity{PID: "123", Socket: s.socketPath, Name: name}, nil
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	s.rememberDevice(name, "/dev/nbd2")
 
@@ -319,13 +319,13 @@ func TestHybridRestoreAttachedMemorySkipsPrepareAndLock(t *testing.T) {
 // A package published on another node has no local overlay here. `cubestorcli
 // attach` materializes the local overlay itself before connecting, so restore
 // attaches directly without a redundant `prepare` or `seal`.
-func TestHybridRestoreAttachesWithoutRedundantPrepare(t *testing.T) {
-	s, calls := newFakeHybridStore(t)
+func TestCubestorRestoreAttachesWithoutRedundantPrepare(t *testing.T) {
+	s, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-peer-memory"
 	base := s.run
 	attached := false
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		if len(args) >= 1 && args[0] == "attach" {
 			attached = true
 		}
@@ -349,11 +349,11 @@ func TestHybridRestoreAttachesWithoutRedundantPrepare(t *testing.T) {
 	}
 }
 
-func TestHybridNVMeDeviceIdentityAndSize(t *testing.T) {
+func TestCubestorNVMeDeviceIdentityAndSize(t *testing.T) {
 	files := map[string]string{
-		"/sys/block/nvme2n1/size":        "16384\n",
+		"/sys/block/nvme2n1/size":         "16384\n",
 		"/sys/class/nvme/nvme2/subsysnqn": "nqn.2026-11.io.cubestor:tpl-demo-rootfs\n",
-		"/sys/class/nvme/nvme2/address":  "traddr=127.0.0.1,trsvcid=4420,src_addr=127.0.0.1\n",
+		"/sys/class/nvme/nvme2/address":   "traddr=127.0.0.1,trsvcid=4420,src_addr=127.0.0.1\n",
 	}
 	read := func(p string) ([]byte, error) {
 		if v, ok := files[p]; ok {
@@ -361,7 +361,7 @@ func TestHybridNVMeDeviceIdentityAndSize(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	id, err := readHybridDeviceIdentity(read, "/dev/nvme2n1")
+	id, err := readCubestorDeviceIdentity(read, "/dev/nvme2n1")
 	if err != nil {
 		t.Fatalf("nvme identity: %v", err)
 	}
@@ -370,11 +370,11 @@ func TestHybridNVMeDeviceIdentityAndSize(t *testing.T) {
 	}
 	// Reject unmanaged NVMe subsystems (e.g. local host NVMe disks).
 	files["/sys/class/nvme/nvme2/subsysnqn"] = "nqn.2014-08.org.nvmexpress:uuid:other\n"
-	if _, err := readHybridDeviceIdentity(read, "/dev/nvme2n1"); err == nil {
+	if _, err := readCubestorDeviceIdentity(read, "/dev/nvme2n1"); err == nil {
 		t.Fatal("accepted non-cubestor NVMe subsystem")
 	}
 	// Reject partitions like /dev/nvme2n1p1.
-	if _, err := readHybridDeviceIdentity(read, "/dev/nvme2n1p1"); err == nil {
+	if _, err := readCubestorDeviceIdentity(read, "/dev/nvme2n1p1"); err == nil {
 		t.Fatal("accepted NVMe partition path")
 	}
 }
@@ -388,23 +388,23 @@ func TestParseCubestorConfigFrontendsAndDirs(t *testing.T) {
 		wantShared   string
 	}{
 		{
-			name: "nbd unix",
-			conf: "[frontend]\ntype = nbd\nsocket = /run/cubestor.sock\n[backend]\nlocal-dir = /l\nshared-dir = /s\n",
+			name:         "nbd unix",
+			conf:         "[frontend]\ntype = nbd\nsocket = /run/cubestor.sock\n[backend]\nlocal-dir = /l\nshared-dir = /s\n",
 			wantEndpoint: "/run/cubestor.sock", wantLocal: "/l", wantShared: "/s",
 		},
 		{
-			name: "nbd default tcp",
-			conf: "[frontend]\ntype = nbd\n",
+			name:         "nbd default tcp",
+			conf:         "[frontend]\ntype = nbd\n",
 			wantEndpoint: "127.0.0.1:10809",
 		},
 		{
-			name: "nvme explicit listen",
-			conf: "[frontend]\ntype = nvme\nlisten = 127.0.0.1:4420\nio-queues = 4\n[backend]\nlocal-dir = /lv\nshared-dir = /sv\n",
+			name:         "nvme explicit listen",
+			conf:         "[frontend]\ntype = nvme\nlisten = 127.0.0.1:4420\nio-queues = 4\n[backend]\nlocal-dir = /lv\nshared-dir = /sv\n",
 			wantEndpoint: "127.0.0.1:4420", wantLocal: "/lv", wantShared: "/sv",
 		},
 		{
-			name: "nvme default listen",
-			conf: "[frontend]\ntype = nvme\n",
+			name:         "nvme default listen",
+			conf:         "[frontend]\ntype = nvme\n",
 			wantEndpoint: "127.0.0.1:4420",
 		},
 	}
@@ -464,7 +464,7 @@ state absent
 	}
 }
 
-func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
+func TestCubestorNBDGenericNetlinkBindingRecord(t *testing.T) {
 	files := map[string]string{
 		"/sys/block/nbd3/size":   "8192\n",
 		"/run/cubestor/nbd/nbd3": "2|127.0.0.1:10809|tpl-demo-rootfs|cubestor|/data/local|99\n",
@@ -475,7 +475,7 @@ func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	id, err := readHybridDeviceIdentity(read, "/dev/nbd3")
+	id, err := readCubestorDeviceIdentity(read, "/dev/nbd3")
 	if err != nil {
 		t.Fatalf("nbd generic-netlink identity: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
 	}
 	// Version 1 with escaped delimiter in path.
 	files["/run/cubestor/nbd/nbd3"] = "1|/run/a\\|b.sock|vol1|cubestor|/data/local\n"
-	id, err = readHybridDeviceIdentity(read, "/dev/nbd3")
+	id, err = readCubestorDeviceIdentity(read, "/dev/nbd3")
 	if err != nil {
 		t.Fatalf("v1 binding identity: %v", err)
 	}
@@ -493,7 +493,7 @@ func TestHybridNBDGenericNetlinkBindingRecord(t *testing.T) {
 	}
 	// Disconnected device (size=0) must be rejected.
 	files["/sys/block/nbd3/size"] = "0\n"
-	if _, err := readHybridDeviceIdentity(read, "/dev/nbd3"); err == nil {
+	if _, err := readCubestorDeviceIdentity(read, "/dev/nbd3"); err == nil {
 		t.Fatal("accepted disconnected device")
 	}
 }

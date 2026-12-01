@@ -73,7 +73,7 @@ func resolveTemplateNodes(instanceType string, scope []string) ([]*node.Node, er
 
 // templateBuildTargets narrows the nodes a template is built on.
 //
-// hybrid keeps its template objects in the shared remote directory that every
+// cubestor keeps its template objects in the shared remote directory that every
 // node mounts, so it builds on exactly one node: two nodes creating the same
 // <template>-build-rootfs in that directory would race, and the loser fails
 // with "already exists".
@@ -82,7 +82,7 @@ func resolveTemplateNodes(instanceType string, scope []string) ([]*node.Node, er
 // restore compatibility, so one representative of every known host-fact class
 // builds a physical variant.
 func templateBuildTargets(backend string, variants bool, nodes []*node.Node) []*node.Node {
-	if constants.IsHybridBackend(backend) {
+	if constants.IsCubestorBackend(backend) {
 		return pickBuildNode(nodes)
 	}
 	if !constants.IsJFSBackend(backend) || !variants {
@@ -122,7 +122,7 @@ func templateBuildTargets(backend string, variants bool, nodes []*node.Node) []*
 }
 
 // pickBuildNode returns at most one node, preferring a schedulable one. It is
-// how a shared-remote backend (hybrid) serializes template construction onto a
+// how a shared-remote backend (cubestor) serializes template construction onto a
 // single writer of the shared object namespace.
 func pickBuildNode(nodes []*node.Node) []*node.Node {
 	candidates := make([]*node.Node, 0, len(nodes))

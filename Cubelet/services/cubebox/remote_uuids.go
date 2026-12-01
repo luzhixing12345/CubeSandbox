@@ -25,7 +25,7 @@ func uploadRemoteUUIDs(ctx context.Context, backend, snapshotID string) string {
 	// Hybrid publishes asynchronously: its Uploader returns as soon as the
 	// background merge starts, so this call must not be gated on the S3-only
 	// cross-node-import predicate.
-	if !storage.CrossNodeImportBackend(normalized) && normalized != cow.BackendHybrid {
+	if !storage.CrossNodeImportBackend(normalized) && normalized != cow.BackendCubestor {
 		return ""
 	}
 	uuids, err := storage.UploadSnapshot(ctx, normalized, snapshotID)

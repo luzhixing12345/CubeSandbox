@@ -1280,8 +1280,8 @@ func TestFailSnapshotCreateJobSettlesRemoteStatus(t *testing.T) {
 		wantWatchMode    snapshotmode.Mode
 	}{
 		{
-			name:             "hybrid pre-commit failure with cleanup success settles failed",
-			backend:          constants.SnapshotBackendHybrid,
+			name:             "cubestor pre-commit failure with cleanup success settles failed",
+			backend:          constants.SnapshotBackendCubestor,
 			wantRemoteStatus: constants.RemoteStatusFailed,
 			wantHasRemote:    true,
 		},
@@ -1325,8 +1325,8 @@ func TestFailSnapshotCreateJobSettlesRemoteStatus(t *testing.T) {
 			wantHasRemote:    true,
 		},
 		{
-			name:             "hybrid lost commit response with cleanup failure and missing catalog settles failed",
-			backend:          constants.SnapshotBackendHybrid,
+			name:             "cubestor lost commit response with cleanup failure and missing catalog settles failed",
+			backend:          constants.SnapshotBackendCubestor,
 			cleanupErr:       errors.New("cleanup timeout"),
 			statusRsp:        &snapshotv1.StatusResponse{State: constants.RemoteStatusFailed},
 			wantStatusQuery:  true,
@@ -1345,15 +1345,15 @@ func TestFailSnapshotCreateJobSettlesRemoteStatus(t *testing.T) {
 			wantHasRemote: false,
 		},
 		{
-			name:             "hybrid post-commit failure with successful cleanup settles failed",
-			backend:          constants.SnapshotBackendHybrid,
+			name:             "cubestor post-commit failure with successful cleanup settles failed",
+			backend:          constants.SnapshotBackendCubestor,
 			commitRsp:        successCommitRsp,
 			wantRemoteStatus: constants.RemoteStatusFailed,
 			wantHasRemote:    true,
 		},
 		{
-			name:             "hybrid post-commit failure with busy cleanup queries cubelet and hands off to remotestatus",
-			backend:          constants.SnapshotBackendHybrid,
+			name:             "cubestor post-commit failure with busy cleanup queries cubelet and hands off to remotestatus",
+			backend:          constants.SnapshotBackendCubestor,
 			commitRsp:        successCommitRsp,
 			cleanupErr:       errors.New("volume is in use"),
 			statusRsp:        &snapshotv1.StatusResponse{State: constants.RemoteStatusRunning},

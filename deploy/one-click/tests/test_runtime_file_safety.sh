@@ -1199,7 +1199,7 @@ test_mask_external_dep_services_remove_then_mask() {
   assert_contains "${path}" "systemctl daemon-reload"
 }
 
-test_hybrid_release_and_runtime_wiring() {
+test_cubestor_release_and_runtime_wiring() {
   local builder="${ONE_CLICK_DIR}/build-release-bundle-builder.sh"
   local bundle="${ONE_CLICK_DIR}/build-release-bundle.sh"
   local install_sh="${ONE_CLICK_DIR}/install.sh"
@@ -1211,41 +1211,41 @@ test_hybrid_release_and_runtime_wiring() {
   assert_contains "${builder}" 'track_cubestor'
   assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestord'
   assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestorcli'
-  assert_contains "${bundle}" '"${PACKAGE_ROOT}/hybrid/bin/cubestord"'
-  assert_contains "${bundle}" '"${PACKAGE_ROOT}/hybrid/bin/cubestorcli"'
-  assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cube-hybrid"'
-  assert_contains "${install_sh}" 'install -m 0755 "${hybrid_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli'
-  assert_contains "${install_sh}" 'install -m 0755 "${hybrid_payload}/bin/cubestord" /usr/local/bin/cubestord'
-  # The documented workflow flips ONE_CLICK_ENABLE_HYBRID=1 *after* install, so
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestord"'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestorcli"'
+  assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cube-cubestor"'
+  assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli'
+  assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord'
+  # The documented workflow flips ONE_CLICK_ENABLE_STOR=1 *after* install, so
   # the binaries must be staged whenever the payload exists, not only when the
   # installer-time toggle is already on.
-  assert_contains "${install_sh}" 'if [[ -d "${hybrid_payload}" ]]; then'
-  assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_HYBRID=1 but the release bundle has no hybrid payload'
+  assert_contains "${install_sh}" 'if [[ -d "${cubestor_payload}" ]]; then'
+  assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_STOR=1 but the release bundle has no cubestor payload'
   # The remote dir is bind-mounted onto itself, so findmnt -T returns the
   # underlying XFS mount plus the JuiceFS entries: the readiness probe must
   # match a line, not compare the whole output.
-  assert_contains "${install_sh}" 'CUBE_HYBRID_MOUNT_OPTS="${CUBE_HYBRID_MOUNT_OPTS:---writeback=false}"'
-  assert_contains "${env_example}" 'CUBE_HYBRID_MOUNT_OPTS=--writeback=false'
-  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cube-hybrid-mount.sh" 'Hybrid requires JuiceFS writeback disabled'
-  local hybrid_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-hybrid.service"
-  assert_contains "${hybrid_unit}" 'grep -qx "fuse.juicefs"'
-  assert_not_contains "${hybrid_unit}" 'test "$(findmnt'
+  assert_contains "${install_sh}" 'CUBE_STOR_MOUNT_OPTS="${CUBE_STOR_MOUNT_OPTS:---writeback=false}"'
+  assert_contains "${env_example}" 'CUBE_STOR_MOUNT_OPTS=--writeback=false'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cube-cubestor-mount.sh" 'Cubestor requires JuiceFS writeback disabled'
+  local cubestor_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-cubestor.service"
+  assert_contains "${cubestor_unit}" 'grep -qx "fuse.juicefs"'
+  assert_not_contains "${cubestor_unit}" 'test "$(findmnt'
   # Systemd expands single-dollar ${var} in ExecStartPost before bash sees it;
   # shell-local variables must be escaped as $${var} or readiness loops forever.
-  assert_contains "${hybrid_unit}" '$${ctl}'
-  assert_contains "${hybrid_unit}" '$${ready}'
-  assert_not_contains "${hybrid_unit}" '"${ctl}"'
-  assert_not_contains "${hybrid_unit}" '"${ready}"'
+  assert_contains "${cubestor_unit}" '$${ctl}'
+  assert_contains "${cubestor_unit}" '$${ready}'
+  assert_not_contains "${cubestor_unit}" '"${ctl}"'
+  assert_not_contains "${cubestor_unit}" '"${ready}"'
   assert_contains "${ONE_CLICK_DIR}/scripts/one-click/uninstall.sh" '/usr/local/bin/cubestorcli'
   assert_contains "${env_example}" 'CUBE_JFS_MOUNT_PATH=/data/cubelet/storage/jfs'
-  assert_contains "${env_example}" 'CUBE_HYBRID_LOCAL_DIR=/data/cubelet/storage/hybrid/local'
-  assert_contains "${env_example}" 'CUBE_HYBRID_REMOTE_DIR=/data/cubelet/storage/hybrid/remote'
+  assert_contains "${env_example}" 'CUBE_STOR_LOCAL_DIR=/data/cubelet/storage/cubestor/local'
+  assert_contains "${env_example}" 'CUBE_STOR_REMOTE_DIR=/data/cubelet/storage/cubestor/remote'
   # An upgrade replaces config.toml, so Cubelet's own start path must re-apply
-  # cow.hybrid from .one-click.env; otherwise a working Hybrid backend silently
-  # comes back disabled ("hybrid storage is not configured").
-  assert_contains "${cubelet_config}" 'write_cubelet_hybrid_config()'
-  assert_contains "${cubelet_start}" 'write_cubelet_hybrid_config'
-  assert_contains "${cubelet_start}" '${ONE_CLICK_ENABLE_HYBRID:-0}'
+  # cow.cubestor from .one-click.env; otherwise a working Cubestor backend silently
+  # comes back disabled ("cubestor storage is not configured").
+  assert_contains "${cubelet_config}" 'write_cubelet_cubestor_config()'
+  assert_contains "${cubelet_start}" 'write_cubelet_cubestor_config'
+  assert_contains "${cubelet_start}" '${ONE_CLICK_ENABLE_STOR:-0}'
   # The MinIO unit must create the artifact bucket: no blobstore call site
   # enables create_bucket, so a missing bucket only surfaces after an ext4 build.
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 's3_bucket.py'
@@ -1307,6 +1307,6 @@ test_webui_postcheck_skips_when_disabled
 test_cube_runtime_images_prefer_local_cache
 test_external_redis_sentinel_wiring
 test_mask_external_dep_services_remove_then_mask
-test_hybrid_release_and_runtime_wiring
+test_cubestor_release_and_runtime_wiring
 
 echo "runtime file safety tests OK"

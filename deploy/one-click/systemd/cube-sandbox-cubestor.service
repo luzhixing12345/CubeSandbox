@@ -1,5 +1,5 @@
 [Unit]
-Description=Cube Sandbox Hybrid JuiceFS and cubestord data plane
+Description=Cube Sandbox Cubestor shared data plane (cubestord + JuiceFS)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -11,15 +11,15 @@ RequiresMountsFor=/data/cubelet
 Type=exec
 LimitNOFILE=524288
 EnvironmentFile=-/usr/local/services/cubetoolbox/.one-click.env
-ExecStart=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cube-hybrid-mount.sh start
+ExecStart=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cube-cubestor-mount.sh start
 # Readiness gate: cubestord's control endpoint (Unix socket or loopback TCP)
 # must be reachable AND the remote dir must be a JuiceFS mount. The mount check
 # matches a LINE, not the whole output: the remote dir is bind-mounted onto
 # itself on top of the data disk, so `findmnt -T` reports the underlying xfs
 # mount plus the JuiceFS entries. Comparing the entire output to "fuse.juicefs"
 # never matches and left the unit stuck in activating until TimeoutStartSec.
-ExecStartPost=/usr/bin/bash -c 'ctl="$${CUBE_HYBRID_CONTROL_SOCKET:-/run/cubestord.ctl}"; for i in $$(seq 1 120); do ready=0; if [[ "$${ctl}" == /* ]]; then [[ -S "$${ctl}" ]] && ready=1; else h="$${ctl%:*}"; p="$${ctl##*:}"; (exec 3<>"/dev/tcp/$${h}/$${p}") >/dev/null 2>&1 && ready=1; fi; [[ "$${ready}" == "1" ]] && findmnt -rn -T "$${CUBE_HYBRID_REMOTE_DIR:-/data/cubelet/storage/hybrid/remote}" -o FSTYPE 2>/dev/null | grep -qx "fuse.juicefs" && exit 0; sleep 1; done; exit 1'
-ExecStop=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cube-hybrid-mount.sh stop
+ExecStartPost=/usr/bin/bash -c 'ctl="$${CUBE_STOR_CONTROL_SOCKET:-/run/cubestord.ctl}"; for i in $$(seq 1 120); do ready=0; if [[ "$${ctl}" == /* ]]; then [[ -S "$${ctl}" ]] && ready=1; else h="$${ctl%:*}"; p="$${ctl##*:}"; (exec 3<>"/dev/tcp/$${h}/$${p}") >/dev/null 2>&1 && ready=1; fi; [[ "$${ready}" == "1" ]] && findmnt -rn -T "$${CUBE_STOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" -o FSTYPE 2>/dev/null | grep -qx "fuse.juicefs" && exit 0; sleep 1; done; exit 1'
+ExecStop=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cube-cubestor-mount.sh stop
 Restart=on-failure
 RestartSec=3s
 TimeoutStartSec=120s

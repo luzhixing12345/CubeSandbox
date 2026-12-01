@@ -18,11 +18,11 @@ import (
 	"github.com/tencentcloud/CubeSandbox/Cubelet/storage/cow"
 )
 
-// hybridTestArgs strips the global flags Cubelet always passes (config prefix and
+// cubestorTestArgs strips the global flags Cubelet always passes (config prefix and
 // --quiet) plus the `overlay` namespace, so a fake runner can switch on the bare
 // subcommand exactly like a caller reading the command Cubelet would have issued,
 // and recorded calls keep comparing against the plain CLI contract.
-func hybridTestArgs(args []string) []string {
+func cubestorTestArgs(args []string) []string {
 	for len(args) >= 2 && args[0] == "-c" {
 		args = args[2:]
 	}
@@ -35,29 +35,29 @@ func hybridTestArgs(args []string) []string {
 	return args
 }
 
-// hybridTestImageData returns fake on-disk content carrying info fields for the
+// cubestorTestImageData returns fake on-disk content carrying info fields for the
 // fake `cubestorcli overlay info` runner. Cubelet itself never decodes
 // Cubestor's binary header format.
-func hybridTestImageData(size uint64) []byte {
+func cubestorTestImageData(size uint64) []byte {
 	return []byte(fmt.Sprintf("virtual_size %d\nflags full\n", size))
 }
 
-// hybridInfoResponse answers the two `info` shapes Cubelet uses: the full header
+// cubestorInfoResponse answers the two `info` shapes Cubelet uses: the full header
 // dump, and `--size`, which must print the bare number exactly like the real
 // CLI does.
-func hybridInfoResponse(args []string, size uint64) []byte {
+func cubestorInfoResponse(args []string, size uint64) []byte {
 	for _, arg := range args {
 		if arg == "--size" {
 			return []byte(fmt.Sprintf("%d\n", size))
 		}
 	}
-	return hybridTestImageData(size)
+	return cubestorTestImageData(size)
 }
 
-// hybridTestImages writes one fake image named name into each directory.
-func hybridTestImages(t *testing.T, name string, size uint64, dirs ...string) {
+// cubestorTestImages writes one fake image named name into each directory.
+func cubestorTestImages(t *testing.T, name string, size uint64, dirs ...string) {
 	t.Helper()
-	raw := hybridTestImageData(size)
+	raw := cubestorTestImageData(size)
 	for _, dir := range dirs {
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
 			t.Fatal(err)
@@ -65,14 +65,14 @@ func hybridTestImages(t *testing.T, name string, size uint64, dirs ...string) {
 	}
 }
 
-// hybridTestCLI renders the command a fake runner received for call assertions.
+// cubestorTestCLI renders the command a fake runner received for call assertions.
 // The global flags Cubelet always injects are dropped so tests keep asserting the
 // plain CLI contract instead of the wrapper's plumbing.
-func hybridTestCLI(args []string) string {
-	return strings.Join(hybridTestArgs(args), " ")
+func cubestorTestCLI(args []string) string {
+	return strings.Join(cubestorTestArgs(args), " ")
 }
 
-func newFakeHybridStore(t *testing.T) (*HybridStore, *[]string) {
+func newFakeCubestorStore(t *testing.T) (*HybridStore, *[]string) {
 	t.Helper()
 	root := t.TempDir()
 	localDir := filepath.Join(root, "local")
@@ -97,8 +97,8 @@ func newFakeHybridStore(t *testing.T) (*HybridStore, *[]string) {
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		runnerMu.Lock()
 		defer runnerMu.Unlock()
-		calls = append(calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		calls = append(calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if len(args) == 0 {
 			return []byte("ok\n"), nil
 		}
@@ -113,7 +113,7 @@ func newFakeHybridStore(t *testing.T) (*HybridStore, *[]string) {
 			// Attaching needs a consistent local overlay; prepare creates it.
 			name := args[len(args)-1]
 			for _, dir := range []string{localDir, sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
@@ -121,7 +121,7 @@ func newFakeHybridStore(t *testing.T) (*HybridStore, *[]string) {
 		case "attach":
 			name := args[len(args)-1]
 			for _, dir := range []string{localDir, sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
@@ -193,9 +193,9 @@ func newFakeHybridStore(t *testing.T) (*HybridStore, *[]string) {
 	return store, &calls
 }
 
-func TestHybridResolveDevPathReusesAttachedDevice(t *testing.T) {
+func TestCubestorResolveDevPathReusesAttachedDevice(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 
 	first, err := store.ResolveDevPath(context.Background(), "demo", cowKindVolume)
 	if err != nil {
@@ -219,9 +219,9 @@ func TestHybridResolveDevPathReusesAttachedDevice(t *testing.T) {
 	}
 }
 
-func TestHybridResolveDevPathConcurrentConnectsOnce(t *testing.T) {
+func TestCubestorResolveDevPathConcurrentConnectsOnce(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 
 	const workers = 16
 	var wg sync.WaitGroup
@@ -255,9 +255,9 @@ func TestHybridResolveDevPathConcurrentConnectsOnce(t *testing.T) {
 	}
 }
 
-func TestHybridCreateMemoryVolumeUsesCubestor(t *testing.T) {
+func TestCubestorCreateMemoryVolumeUsesCubestor(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 
 	volume, err := store.CreateMemoryVolume(context.Background(), "template-a", 8<<20)
 	if err != nil {
@@ -274,9 +274,9 @@ func TestHybridCreateMemoryVolumeUsesCubestor(t *testing.T) {
 	}
 }
 
-func TestHybridCreateAlignsSizeToOverlayBlock(t *testing.T) {
+func TestCubestorCreateAlignsSizeToOverlayBlock(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 
 	volume, err := store.CreateMemoryVolume(context.Background(), "unaligned", 4097)
 	if err != nil {
@@ -290,9 +290,9 @@ func TestHybridCreateAlignsSizeToOverlayBlock(t *testing.T) {
 	}
 }
 
-func TestHybridCreateRefusesOrphanLocalObject(t *testing.T) {
+func TestCubestorCreateRefusesOrphanLocalObject(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-orphan-memory"
 	if err := os.WriteFile(filepath.Join(store.localDir, name), []byte("dirty"), 0o600); err != nil {
 		t.Fatal(err)
@@ -307,14 +307,14 @@ func TestHybridCreateRefusesOrphanLocalObject(t *testing.T) {
 	}
 }
 
-func TestHybridCreateCleansObjectWhenConnectResultIsMalformed(t *testing.T) {
+func TestCubestorCreateCleansObjectWhenConnectResultIsMalformed(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-bad-attach-memory"
 	attached := false
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "create":
 			if err := os.WriteFile(filepath.Join(store.sharedDir, name), []byte("shared"), 0o600); err != nil {
@@ -344,9 +344,9 @@ func TestHybridCreateCleansObjectWhenConnectResultIsMalformed(t *testing.T) {
 	}
 }
 
-func TestHybridCloneFlushesSourceAndReturnsSize(t *testing.T) {
+func TestCubestorCloneFlushesSourceAndReturnsSize(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	source := "sb-source-rootfs-gen0"
 	device := "/dev/nbd7"
 	if _, err := store.ResolveDevPath(context.Background(), source, cowKindVolume); err != nil {
@@ -355,7 +355,7 @@ func TestHybridCloneFlushesSourceAndReturnsSize(t *testing.T) {
 	// The fake attach rewrites the volume with its default image, so the clone
 	// source is written after the device is attached to keep this size.
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, source), hybridTestImageData(8<<20), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, source), cubestorTestImageData(8<<20), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -376,14 +376,14 @@ func TestHybridCloneFlushesSourceAndReturnsSize(t *testing.T) {
 
 // GetSizeBytes reads an attached block device's size directly from sysfs with no
 // subprocess, and falls back to `cubestorcli info` when unattached.
-func TestHybridGetSizeBytesUsesDeviceThenOverlayInfo(t *testing.T) {
+func TestCubestorGetSizeBytesUsesDeviceThenOverlayInfo(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-size-memory"
-	if err := os.WriteFile(filepath.Join(store.localDir, name), hybridTestImageData(8192), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(store.localDir, name), cubestorTestImageData(8192), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(store.sharedDir, name), hybridTestImageData(16384), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(store.sharedDir, name), cubestorTestImageData(16384), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -401,11 +401,11 @@ func TestHybridGetSizeBytesUsesDeviceThenOverlayInfo(t *testing.T) {
 
 	// Attached: reads the device size directly without spawning cubestorcli.
 	*calls = nil
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		if device == "/dev/nbd7" {
-			return hybridDeviceIdentity{PID: "42", Socket: store.socketPath, Name: name, SizeBytes: 12288}, nil
+			return cubestorDeviceIdentity{PID: "42", Socket: store.socketPath, Name: name, SizeBytes: 12288}, nil
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	store.rememberDevice(name, "/dev/nbd7")
 	size, err = store.GetSizeBytes(context.Background(), name)
@@ -422,11 +422,11 @@ func TestHybridGetSizeBytesUsesDeviceThenOverlayInfo(t *testing.T) {
 
 // An object published on another node has no local overlay here, so the shared
 // image is the only place left to ask.
-func TestHybridGetSizeBytesFallsBackToShared(t *testing.T) {
+func TestCubestorGetSizeBytesFallsBackToShared(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	name := "tpl-remote-only-memory"
-	if err := os.WriteFile(filepath.Join(store.sharedDir, name), hybridTestImageData(4096), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(store.sharedDir, name), cubestorTestImageData(4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -440,9 +440,9 @@ func TestHybridGetSizeBytesFallsBackToShared(t *testing.T) {
 }
 
 // Missing in both places is the only case that means "the object is gone".
-func TestHybridGetSizeBytesReportsMissingWhenBothSidesLackIt(t *testing.T) {
+func TestCubestorGetSizeBytesReportsMissingWhenBothSidesLackIt(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 
 	_, err := store.GetSizeBytes(context.Background(), "tpl-absent-memory")
 	if !errors.Is(err, ErrCowObjectMissing) {
@@ -450,18 +450,18 @@ func TestHybridGetSizeBytesReportsMissingWhenBothSidesLackIt(t *testing.T) {
 	}
 }
 
-func TestHybridCloneStopsWhenDeviceDiscoveryFails(t *testing.T) {
+func TestCubestorCloneStopsWhenDeviceDiscoveryFails(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	source := "sb-source-rootfs-gen0"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, source), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, source), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return nil, errors.New("device enumeration failed")
 		}
@@ -479,7 +479,7 @@ func TestHybridCloneStopsWhenDeviceDiscoveryFails(t *testing.T) {
 	}
 }
 
-func TestHybridCloneImmutableSourceSkipsDevices(t *testing.T) {
+func TestCubestorCloneImmutableSourceSkipsDevices(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		source    string
@@ -490,9 +490,9 @@ func TestHybridCloneImmutableSourceSkipsDevices(t *testing.T) {
 		{source: "tpl-base-build-rootfs", wantQuery: true},
 		{source: "sb-live-rootfs-gen0", wantQuery: true},
 	} {
-		store, calls := newFakeHybridStore(t)
+		store, calls := newFakeCubestorStore(t)
 		for _, dir := range []string{store.localDir, store.sharedDir} {
-			if err := os.WriteFile(filepath.Join(dir, tc.source), hybridTestImageData(8192), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, tc.source), cubestorTestImageData(8192), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -507,18 +507,18 @@ func TestHybridCloneImmutableSourceSkipsDevices(t *testing.T) {
 	}
 }
 
-func TestHybridCloneCleansDestinationWhenInfoFails(t *testing.T) {
+func TestCubestorCloneCleansDestinationWhenInfoFails(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	source, destination := "tpl-source-rootfs", "tpl-dest-rootfs"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, source), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, source), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return nil, nil
@@ -548,20 +548,20 @@ func TestHybridCloneCleansDestinationWhenInfoFails(t *testing.T) {
 }
 
 func TestNewHybridStoreRequiresOptIn(t *testing.T) {
-	if _, err := newHybridStore(&Config{}); !errorsIs(err, ErrHybridNotConfigured) {
-		t.Fatalf("newHybridStore error=%v, want ErrHybridNotConfigured", err)
+	if _, err := newCubestorStore(&Config{}); !errorsIs(err, ErrCubestorNotConfigured) {
+		t.Fatalf("newCubestorStore error=%v, want ErrCubestorNotConfigured", err)
 	}
 }
 
-func TestNewHybridStoreDefaultsToHybridLocalAndMountedRemote(t *testing.T) {
+func TestNewCubestorStoreDefaultsToLocalAndMountedShared(t *testing.T) {
 	root := t.TempDir()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := &Config{DataPath: root}
-	cfg.Cow.Hybrid.Enable = true
-	cfg.Cow.Hybrid.CubestorCLIPath = executable
+	cfg.Cow.Cubestor.Enable = true
+	cfg.Cow.Cubestor.CubestorCLIPath = executable
 	cfg.Cow.JFS.MountPath = filepath.Join(root, "jfs")
 
 	previous := checkJFSMount
@@ -572,14 +572,14 @@ func TestNewHybridStoreDefaultsToHybridLocalAndMountedRemote(t *testing.T) {
 		return nil
 	}
 
-	store, err := newHybridStore(cfg)
+	store, err := newCubestorStore(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.localDir != filepath.Join(root, "hybrid", "local") {
+	if store.localDir != filepath.Join(root, "cubestor", "local") {
 		t.Fatalf("localDir=%q", store.localDir)
 	}
-	if store.sharedDir != filepath.Join(root, "hybrid", "remote") {
+	if store.sharedDir != filepath.Join(root, "cubestor", "remote") {
 		t.Fatalf("sharedDir=%q", store.sharedDir)
 	}
 	if checked != store.sharedDir {
@@ -587,12 +587,12 @@ func TestNewHybridStoreDefaultsToHybridLocalAndMountedRemote(t *testing.T) {
 	}
 }
 
-func TestStoreForBackendHybrid(t *testing.T) {
-	store, _ := newFakeHybridStore(t)
+func TestStoreForBackendCubestor(t *testing.T) {
+	store, _ := newFakeCubestorStore(t)
 	previous := localStorage
 	localStorage = &local{
-		config:        &Config{StorageBackend: StorageBackendCow, Cow: CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}}},
-		hybridManager: store,
+		config:          &Config{StorageBackend: StorageBackendCow, Cow: CowInlineConfig{Cubestor: CowCubestorUserConfig{Enable: true}}},
+		cubestorManager: store,
 	}
 	t.Cleanup(func() { localStorage = previous })
 
@@ -607,18 +607,18 @@ func TestStoreForBackendHybrid(t *testing.T) {
 
 // A device served by a different cubestord must never be adopted: the export
 // name collides but the bytes belong to another daemon's volume.
-func TestHybridIgnoresDeviceFromAnotherPlugin(t *testing.T) {
-	store, calls := newFakeHybridStore(t)
+func TestCubestorIgnoresDeviceFromAnotherPlugin(t *testing.T) {
+	store, calls := newFakeCubestorStore(t)
 	device := "/dev/nbd7"
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd7 size 8388608 plugin cubestor name demo socket /run/other.sock\n"), nil
 		}
 		if args[0] == "attach" {
 			for _, dir := range []string{store.localDir, store.sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, "demo"), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "demo"), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
@@ -638,12 +638,12 @@ func TestHybridIgnoresDeviceFromAnotherPlugin(t *testing.T) {
 	}
 }
 
-func TestHybridRefusesOverlayDeviceWithoutConfiguredObjectPair(t *testing.T) {
+func TestCubestorRefusesOverlayDeviceWithoutConfiguredObjectPair(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd9 size 8388608 plugin cubestor name foreign"), nil
 		}
@@ -651,7 +651,7 @@ func TestHybridRefusesOverlayDeviceWithoutConfiguredObjectPair(t *testing.T) {
 	}
 
 	_, err := store.ResolveDevPath(context.Background(), "foreign", cowKindVolume)
-	if err == nil || !strings.Contains(err.Error(), "refuse unowned hybrid device") {
+	if err == nil || !strings.Contains(err.Error(), "refuse unowned cubestor device") {
 		t.Fatalf("ResolveDevPath error=%v, want ownership rejection", err)
 	}
 	if len(*calls) != 1 || (*calls)[0] != "devices" {
@@ -659,14 +659,14 @@ func TestHybridRefusesOverlayDeviceWithoutConfiguredObjectPair(t *testing.T) {
 	}
 }
 
-func TestHybridPublishesCloneNotLiveSource(t *testing.T) {
+func TestCubestorPublishesCloneNotLiveSource(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	source := "tpl-tpl-x-build-rootfs"
 	destination := "tpl-tpl-x-rootfs"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
 		for _, name := range []string{source, destination} {
-			if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -675,13 +675,13 @@ func TestHybridPublishesCloneNotLiveSource(t *testing.T) {
 	// because the temporary build sandbox may still be running against it.
 	// Only the freshly created clone is synced.
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return []byte("nbd0 size 8192 plugin cubestor name " + source), nil
 		case "info":
-			return hybridInfoResponse(args, 8192), nil
+			return cubestorInfoResponse(args, 8192), nil
 		}
 		return []byte("ok\n"), nil
 	}
@@ -706,16 +706,16 @@ func TestHybridPublishesCloneNotLiveSource(t *testing.T) {
 // cube 流程保证发布时没有写入方，因此 publish 只做合并：不 detach、不解冻。
 // detach 会打断正在映射同一 export 的恢复路径。
 // A template's local overlay is marked as a cache only when sync succeeds.
-func TestHybridPublishTemplateMemorySkipsMarkSharedWhenSyncFails(t *testing.T) {
+func TestCubestorPublishTemplateMemorySkipsMarkSharedWhenSyncFails(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-unpublished-memory"
-	if err := os.WriteFile(filepath.Join(store.localDir, name), hybridTestImageData(8192), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(store.localDir, name), cubestorTestImageData(8192), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		if hybridTestArgs(args)[0] == "sync" {
+		*calls = append(*calls, cubestorTestCLI(args))
+		if cubestorTestArgs(args)[0] == "sync" {
 			return []byte("sync failed"), errors.New("exit status 1")
 		}
 		return []byte("ok\n"), nil
@@ -729,17 +729,17 @@ func TestHybridPublishTemplateMemorySkipsMarkSharedWhenSyncFails(t *testing.T) {
 	}
 }
 
-func TestHybridPublishTemplateMemoryMarksShared(t *testing.T) {
+func TestCubestorPublishTemplateMemoryMarksShared(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-published-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
+		*calls = append(*calls, cubestorTestCLI(args))
 		return []byte("ok\n"), nil
 	}
 
@@ -759,17 +759,17 @@ func TestHybridPublishTemplateMemoryMarksShared(t *testing.T) {
 
 // A vanished object is not a failure: the template was deleted under us and
 // there is nothing left to mark.
-func TestHybridPublishTemplateMemoryToleratesMissingObjectOnMark(t *testing.T) {
+func TestCubestorPublishTemplateMemoryToleratesMissingObjectOnMark(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	name := "tpl-tpl-gone-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		if hybridTestArgs(args)[0] == "mark-shared" {
+		if cubestorTestArgs(args)[0] == "mark-shared" {
 			return nil, fmt.Errorf("open %s: No such file or directory", filepath.Join(store.localDir, name))
 		}
 		return []byte("ok\n"), nil
@@ -780,14 +780,14 @@ func TestHybridPublishTemplateMemoryToleratesMissingObjectOnMark(t *testing.T) {
 	}
 }
 
-func TestHybridPublishTemplateMemoryDoesNotTouchDevice(t *testing.T) {
+func TestCubestorPublishTemplateMemoryDoesNotTouchDevice(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-published-memory"
-	hybridTestImages(t, name, 8192, store.localDir, store.sharedDir)
+	cubestorTestImages(t, name, 8192, store.localDir, store.sharedDir)
 	store.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		trimmed := hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		trimmed := cubestorTestArgs(args)
 		switch trimmed[0] {
 		case "devices":
 			return []byte("nbd4 size 8192 plugin cubestor name " + name), nil
@@ -809,28 +809,28 @@ func TestHybridPublishTemplateMemoryDoesNotTouchDevice(t *testing.T) {
 	}
 }
 
-func TestHybridCommitTemplateMemoryLeavesLiveSourceAttached(t *testing.T) {
+func TestCubestorCommitTemplateMemoryLeavesLiveSourceAttached(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	source := "sb-demo-memory"
 	destination := "tpl-tpl-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
 		for _, name := range []string{source, destination} {
-			if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return []byte("nbd2 size 8192 plugin cubestor name " + source), nil
 		case "attach":
 			return []byte("name " + destination + "\ndevice /dev/nbd3\nsize 8192\n"), nil
 		case "info":
-			return hybridInfoResponse(args, 8192), nil
+			return cubestorInfoResponse(args, 8192), nil
 		}
 		return []byte("ok\n"), nil
 	}
@@ -850,18 +850,18 @@ func TestHybridCommitTemplateMemoryLeavesLiveSourceAttached(t *testing.T) {
 // announced READY. Without this the data lived only in this node's local XFS
 // overlay (shared block_count was 0), so a peer cloning the template read an
 // empty image and a restart on a node without that overlay booted zeroed memory.
-func TestHybridPublishTemplateMemoryMergesIntoShared(t *testing.T) {
+func TestCubestorPublishTemplateMemoryMergesIntoShared(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return nil, nil // the template path detaches before publishing
@@ -888,18 +888,18 @@ func TestHybridPublishTemplateMemoryMergesIntoShared(t *testing.T) {
 // Publishing a completed memory image is valid while a reader still holds the
 // export: the snapshot flow only guarantees no writes, not that the export is
 // detached, and sync merges under the shared read lock.
-func TestHybridPublishTemplateMemoryWhileAttached(t *testing.T) {
+func TestCubestorPublishTemplateMemoryWhileAttached(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-busy-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd5 size 8192 plugin cubestor name " + name), nil
 		}
@@ -918,19 +918,19 @@ func TestHybridPublishTemplateMemoryWhileAttached(t *testing.T) {
 // made snapshot latency 64% worse (1960ms of 3042ms) and it has to take an
 // exclusive lock, so it belongs to the background publisher. This test pins
 // that deactivate only detaches: detach carries the flush itself.
-func TestHybridDeactivateDoesNotPublishInline(t *testing.T) {
+func TestCubestorDeactivateDoesNotPublishInline(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-tpl-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.ownedDevice = map[string]string{name: "/dev/nbd2"}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd2 size 8192 plugin cubestor name " + name), nil
 		}
@@ -956,25 +956,25 @@ func TestHybridDeactivateDoesNotPublishInline(t *testing.T) {
 // captured/paused snapshots do not leak kernel NBD/NVMe slots and cubestord
 // FDs while keeping the local overlay warm for background `sync` and future
 // restores.
-func TestHybridDeactivateByKindDetachesSnapshotDevice(t *testing.T) {
-	store, calls := newFakeHybridStore(t)
+func TestCubestorDeactivateByKindDetachesSnapshotDevice(t *testing.T) {
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	attached := true
-	store.readDevice = func(string) (hybridDeviceIdentity, error) {
+	store.readDevice = func(string) (cubestorDeviceIdentity, error) {
 		if !attached {
-			return hybridDeviceIdentity{}, os.ErrNotExist
+			return cubestorDeviceIdentity{}, os.ErrNotExist
 		}
-		return hybridDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
+		return cubestorDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
 	}
 	store.rememberDevice(name, "/dev/nbd2")
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			if attached {
@@ -1035,18 +1035,18 @@ func TestHybridDeactivateByKindDetachesSnapshotDevice(t *testing.T) {
 	}
 }
 
-func TestHybridDeactivateByKindPropagatesDetachErrorAndSkipsDetached(t *testing.T) {
+func TestCubestorDeactivateByKindPropagatesDetachErrorAndSkipsDetached(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-detach-err-memory"
-	hybridTestImages(t, name, 8192, store.localDir, store.sharedDir)
-	store.readDevice = func(string) (hybridDeviceIdentity, error) {
-		return hybridDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
+	cubestorTestImages(t, name, 8192, store.localDir, store.sharedDir)
+	store.readDevice = func(string) (cubestorDeviceIdentity, error) {
+		return cubestorDeviceIdentity{PID: "123", Socket: store.socketPath, Name: name}, nil
 	}
 	store.rememberDevice(name, "/dev/nbd5")
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		if hybridTestArgs(args)[0] == "detach" {
+		*calls = append(*calls, cubestorTestCLI(args))
+		if cubestorTestArgs(args)[0] == "detach" {
 			return []byte("detach /dev/nbd5: I/O error"), errors.New("exit status 1")
 		}
 		return []byte("ok\n"), nil
@@ -1060,7 +1060,7 @@ func TestHybridDeactivateByKindPropagatesDetachErrorAndSkipsDetached(t *testing.
 	store.forgetDevice(name)
 	*calls = nil
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
+		*calls = append(*calls, cubestorTestCLI(args))
 		return nil, nil
 	}
 	if err := store.DeactivateByKind(context.Background(), name, cowKindSnapshot); err != nil {
@@ -1071,22 +1071,22 @@ func TestHybridDeactivateByKindPropagatesDetachErrorAndSkipsDetached(t *testing.
 	}
 }
 
-func TestHybridDeactivateDetachesUnownedDeviceWithMissingBackingFiles(t *testing.T) {
+func TestCubestorDeactivateDetachesUnownedDeviceWithMissingBackingFiles(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-deleted-remote-memory"
 	// Neither localDir/<name> nor sharedDir/<name> exists (e.g. deleted by
 	// another node while Cubelet restarted and lost ownedDevice state).
-	store.readDevice = func(string) (hybridDeviceIdentity, error) {
-		return hybridDeviceIdentity{
+	store.readDevice = func(string) (cubestorDeviceIdentity, error) {
+		return cubestorDeviceIdentity{
 			PID:    "123",
 			Socket: store.socketPath,
 			Name:   name,
 		}, nil
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		if hybridTestArgs(args)[0] == "devices" {
+		*calls = append(*calls, cubestorTestCLI(args))
+		if cubestorTestArgs(args)[0] == "devices" {
 			return []byte("nbd7 size 8192 plugin cubestor name " + name), nil
 		}
 		return []byte("ok\n"), nil
@@ -1106,18 +1106,18 @@ func TestHybridDeactivateDetachesUnownedDeviceWithMissingBackingFiles(t *testing
 // live restore (GuestMemoryRegion(MappingPastEof) on the freshly opened device).
 // It must NOT re-attach either: an attached export after the snapshot RPC
 // returns races delete/GC and surfaces as "cubestorcli delete ... is in use".
-func TestHybridPublishVolumeNeverDetachesOrReattaches(t *testing.T) {
+func TestCubestorPublishVolumeNeverDetachesOrReattaches(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-x-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "devices":
 			return nil, nil // nothing attached: the snapshot path already detached
@@ -1142,18 +1142,18 @@ func TestHybridPublishVolumeNeverDetachesOrReattaches(t *testing.T) {
 }
 
 // Attached objects publish without inspecting or touching devices.
-func TestHybridPublishVolumeAllowsAttachedSnapshot(t *testing.T) {
+func TestCubestorPublishVolumeAllowsAttachedSnapshot(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-busy-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd5 size 8192 plugin cubestor name " + name), nil
 		}
@@ -1174,17 +1174,17 @@ func TestHybridPublishVolumeAllowsAttachedSnapshot(t *testing.T) {
 
 // cubestorcli sync dies with "<path> is in use" when another export holds the
 // lock. That has to be recognised as busy rather than as a broken package.
-func TestHybridPublishVolumeTreatsLockContentionAsBusy(t *testing.T) {
+func TestCubestorPublishVolumeTreatsLockContentionAsBusy(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	name := "tpl-snap-contended-memory"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "sync":
 			return []byte("cubestorcli: " + store.localDir + "/" + name + " is in use"), errors.New("exit status 1")
@@ -1193,18 +1193,18 @@ func TestHybridPublishVolumeTreatsLockContentionAsBusy(t *testing.T) {
 	}
 
 	err := store.publishVolume(context.Background(), name)
-	if !errors.Is(err, errHybridPublishBusy) {
+	if !errors.Is(err, errCubestorPublishBusy) {
 		t.Fatalf("publish error=%v, want busy", err)
 	}
 }
 
-func TestHybridPublishVolumeFencesSameNameThroughSync(t *testing.T) {
-	store, _ := newFakeHybridStore(t)
+func TestCubestorPublishVolumeFencesSameNameThroughSync(t *testing.T) {
+	store, _ := newFakeCubestorStore(t)
 	name := "tpl-snap-fenced-memory"
 	syncStarted := make(chan struct{})
 	releaseSync := make(chan struct{})
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "sync":
 			close(syncStarted)
@@ -1243,19 +1243,19 @@ func TestHybridPublishVolumeFencesSameNameThroughSync(t *testing.T) {
 	}
 }
 
-func TestHybridDeactivateSkipsPublishForSandboxVolumes(t *testing.T) {
+func TestCubestorDeactivateSkipsPublishForSandboxVolumes(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "sb-demo-rootfs-gen0"
 	for _, dir := range []string{store.localDir, store.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store.ownedDevice = map[string]string{name: "/dev/nbd3"}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "devices" {
 			return []byte("nbd3 size 8192 plugin cubestor name " + name), nil
 		}
@@ -1272,9 +1272,9 @@ func TestHybridDeactivateSkipsPublishForSandboxVolumes(t *testing.T) {
 	}
 }
 
-func TestHybridConcurrentCreateIsNotSerialized(t *testing.T) {
+func TestCubestorConcurrentCreateIsNotSerialized(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	// Each cubestorcli create blocks until released, so the test can prove that
 	// unrelated names make progress at the same time. With the previous
 	// store-wide mutex the second create could not even start, which is what
@@ -1286,7 +1286,7 @@ func TestHybridConcurrentCreateIsNotSerialized(t *testing.T) {
 	var once sync.Once
 
 	store.run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "create":
 			name := args[len(args)-1]
@@ -1297,13 +1297,13 @@ func TestHybridConcurrentCreateIsNotSerialized(t *testing.T) {
 				return nil, ctx.Err()
 			}
 			for _, dir := range []string{store.localDir, store.sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
 		case "prepare":
 			for _, dir := range []string{store.localDir, store.sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, args[len(args)-1]), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, args[len(args)-1]), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
@@ -1341,17 +1341,17 @@ func TestHybridConcurrentCreateIsNotSerialized(t *testing.T) {
 	wg.Wait()
 }
 
-func TestHybridConcurrentSameNameCreateOnlyOneWins(t *testing.T) {
+func TestCubestorConcurrentSameNameCreateOnlyOneWins(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	name := "tpl-same-name"
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		switch args[0] {
 		case "create":
 			for _, dir := range []string{store.localDir, store.sharedDir} {
-				if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 					return nil, err
 				}
 			}
@@ -1395,10 +1395,10 @@ func TestHybridConcurrentSameNameCreateOnlyOneWins(t *testing.T) {
 // running VM depends on -- its sb-<id>-rootfs-genN and the template's
 // tpl-<id>-memory -- must never be detached by the publisher, or the VM loses
 // its backing device while it is still running.
-func TestHybridPublishTargetsOnlySnapshotOwnedVolumes(t *testing.T) {
+func TestCubestorPublishTargetsOnlySnapshotOwnedVolumes(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
-	if err := WriteSnapshotCatalogFor(cow.BackendHybrid, &SnapshotCatalogEntry{
+	store, _ := newFakeCubestorStore(t)
+	if err := WriteSnapshotCatalogFor(cow.BackendCubestor, &SnapshotCatalogEntry{
 		SnapshotID:   "snap-owned",
 		SnapshotPath: filepath.Join(store.sharedDir, "snap-owned"),
 		RootfsVol:    "tpl-snap-owned-rootfs",
@@ -1409,7 +1409,7 @@ func TestHybridPublishTargetsOnlySnapshotOwnedVolumes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	names, err := hybridPackageObjectNames(context.Background(), "snap-owned")
+	names, err := cubestorPackageObjectNames(context.Background(), "snap-owned")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1424,16 +1424,16 @@ func TestHybridPublishTargetsOnlySnapshotOwnedVolumes(t *testing.T) {
 	}
 }
 
-func TestHybridCloseDetachesOnlyOwnedDevices(t *testing.T) {
+func TestCubestorCloseDetachesOnlyOwnedDevices(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	store, calls := newFakeCubestorStore(t)
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
+				return cubestorDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	store.ownedDevice = map[string]string{"owned": "/dev/nbd7"}
 
@@ -1455,24 +1455,24 @@ func TestHybridCloseDetachesOnlyOwnedDevices(t *testing.T) {
 	}
 }
 
-func TestHybridCloseContinuesAfterOneDetachFailure(t *testing.T) {
+func TestCubestorCloseContinuesAfterOneDetachFailure(t *testing.T) {
 	t.Parallel()
-	store, calls := newFakeHybridStore(t)
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	store, calls := newFakeCubestorStore(t)
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
+				return cubestorDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	store.ownedDevice = map[string]string{
 		"bad":  "/dev/nbd7",
 		"good": "/dev/nbd8",
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		*calls = append(*calls, hybridTestCLI(args))
-		args = hybridTestArgs(args)
+		*calls = append(*calls, cubestorTestCLI(args))
+		args = cubestorTestArgs(args)
 		if args[0] == "detach" && args[2] == "/dev/nbd7" {
 			return nil, errors.New("detach failed")
 		}
@@ -1497,37 +1497,37 @@ func TestHybridCloseContinuesAfterOneDetachFailure(t *testing.T) {
 
 func TestLocalCloseClearsHybridManagerOnError(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	store, _ := newFakeCubestorStore(t)
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		for name, dev := range store.ownedDevice {
 			if dev == device {
-				return hybridDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
+				return cubestorDeviceIdentity{PID: "100", Name: name, Socket: store.socketPath}, nil
 			}
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	store.ownedDevice = map[string]string{"bad": "/dev/nbd7"}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		if args[0] == "detach" {
 			return nil, errors.New("detach failed")
 		}
 		return []byte("ok\n"), nil
 	}
-	l := &local{hybridManager: store}
+	l := &local{cubestorManager: store}
 
 	err := l.Close()
 	if err == nil || !strings.Contains(err.Error(), "detach failed") {
 		t.Fatalf("Close error=%v, want detach failure", err)
 	}
-	if l.hybridManager != nil {
-		t.Fatal("hybrid manager was not cleared")
+	if l.cubestorManager != nil {
+		t.Fatal("cubestor manager was not cleared")
 	}
 }
 
-func TestHybridMetricsContainCommonKeys(t *testing.T) {
+func TestCubestorMetricsContainCommonKeys(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	if err := os.WriteFile(filepath.Join(store.localDir, "local"), []byte("1234"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1550,17 +1550,17 @@ func TestHybridMetricsContainCommonKeys(t *testing.T) {
 }
 
 func TestInspectHybridMissingObject(t *testing.T) {
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	// Nothing is written into local-dir or shared-dir, so the header read fails
 	// with ENOENT -- the same signal the old `size` probe produced.
 	previous := localStorage
 	localStorage = &local{
-		config:        &Config{StorageBackend: StorageBackendCow, Cow: CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}}},
-		hybridManager: store,
+		config:          &Config{StorageBackend: StorageBackendCow, Cow: CowInlineConfig{Cubestor: CowCubestorUserConfig{Enable: true}}},
+		cubestorManager: store,
 	}
 	t.Cleanup(func() { localStorage = previous })
 
-	statuses, err := InspectObjectsFor(context.Background(), cow.BackendHybrid, []CowObjectRef{{
+	statuses, err := InspectObjectsFor(context.Background(), cow.BackendCubestor, []CowObjectRef{{
 		Name: "missing", Kind: cowKindVolume,
 	}})
 	if err != nil {
@@ -1576,16 +1576,16 @@ func TestInspectHybridMissingObject(t *testing.T) {
 // them and let the live request resolve only what it needs, rather than
 // re-attaching every recorded volume (which would exhaust the device pool).
 func TestRefreshCowPathsClearsHybridDevicePaths(t *testing.T) {
-	store, calls := newFakeHybridStore(t)
+	store, calls := newFakeCubestorStore(t)
 	l := &local{
 		config: &Config{
 			StorageBackend: StorageBackendCow,
-			Cow:            CowInlineConfig{Hybrid: CowHybridUserConfig{Enable: true}},
+			Cow:            CowInlineConfig{Cubestor: CowCubestorUserConfig{Enable: true}},
 		},
-		hybridManager: store,
+		cubestorManager: store,
 	}
 	info := &StorageInfo{
-		Backend: cow.BackendHybrid,
+		Backend: cow.BackendCubestor,
 		Volumes: map[string]*BackendFileInfo{
 			"root": {
 				VolumeName: "sb-restart-rootfs-gen0",
@@ -1610,8 +1610,8 @@ func errorsIs(err, target error) bool {
 	return errors.Is(err, target)
 }
 
-func TestHybridCloneReturnsSizeAndSkipsFreshDeviceDiscovery(t *testing.T) {
-	store, calls := newFakeHybridStore(t)
+func TestCubestorCloneReturnsSizeAndSkipsFreshDeviceDiscovery(t *testing.T) {
+	store, calls := newFakeCubestorStore(t)
 	ctx := context.Background()
 	if _, err := store.ResolveDevPath(ctx, "source", cowKindVolume); err != nil {
 		t.Fatal(err)
@@ -1648,18 +1648,18 @@ func TestHybridCloneReturnsSizeAndSkipsFreshDeviceDiscovery(t *testing.T) {
 
 // A failed merge must surface as a publish error so Master keeps the package in
 // progress, and a retry has to run the sync again.
-func TestHybridPublishFailureIsReportedAndRetried(t *testing.T) {
-	s, calls := newFakeHybridStore(t)
+func TestCubestorPublishFailureIsReportedAndRetried(t *testing.T) {
+	s, calls := newFakeCubestorStore(t)
 	name := "tpl-snap-pending-memory"
 	for _, dir := range []string{s.localDir, s.sharedDir} {
-		if err := os.WriteFile(filepath.Join(dir, name), hybridTestImageData(8192), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), cubestorTestImageData(8192), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	base := s.run
 	fail := true
 	s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-		args = hybridTestArgs(args)
+		args = cubestorTestArgs(args)
 		if len(args) >= 1 && args[0] == "sync" && fail {
 			return nil, errors.New("injected publish failure")
 		}
@@ -1679,15 +1679,15 @@ func TestHybridPublishFailureIsReportedAndRetried(t *testing.T) {
 
 // cubestorcli refuses to republish a volume that is already synced/full.
 // That is the desired end state, so a background retry must not report failure.
-func TestHybridPublishTreatsAlreadyFullAsSuccess(t *testing.T) {
+func TestCubestorPublishTreatsAlreadyFullAsSuccess(t *testing.T) {
 	for _, msg := range []string{"is already synced", "is already full"} {
 		t.Run(msg, func(t *testing.T) {
-			s, calls := newFakeHybridStore(t)
+			s, calls := newFakeCubestorStore(t)
 			name := "tpl-snap-done-memory"
-			hybridTestImages(t, name, 8192, s.localDir, s.sharedDir)
+			cubestorTestImages(t, name, 8192, s.localDir, s.sharedDir)
 			s.run = func(ctx context.Context, path string, args ...string) ([]byte, error) {
-				*calls = append(*calls, hybridTestCLI(args))
-				trimmed := hybridTestArgs(args)
+				*calls = append(*calls, cubestorTestCLI(args))
+				trimmed := cubestorTestArgs(args)
 				if len(trimmed) >= 1 && trimmed[0] == "sync" {
 					return []byte("cubestorcli: /x/" + name + " " + msg), errors.New("exit status 1")
 				}
@@ -1703,7 +1703,7 @@ func TestHybridPublishTreatsAlreadyFullAsSuccess(t *testing.T) {
 	}
 }
 
-func TestHybridCloneFollowFlags(t *testing.T) {
+func TestCubestorCloneFollowFlags(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
@@ -1765,7 +1765,7 @@ func TestHybridCloneFollowFlags(t *testing.T) {
 			source:       "tpl-tpl1-build-rootfs",
 			wantContains: "clone --follow true tpl-tpl1-build-rootfs tpl-tpl1-rootfs",
 			invoke: func(s *HybridStore) error {
-				hybridTestImages(t, "tpl-tpl1-rootfs", 8192, s.sharedDir)
+				cubestorTestImages(t, "tpl-tpl1-rootfs", 8192, s.sharedDir)
 				_, err := s.CommitTemplateRootfs(ctx, "tpl-tpl1-build-rootfs", "tpl1")
 				return err
 			},
@@ -1775,8 +1775,8 @@ func TestHybridCloneFollowFlags(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store, calls := newFakeHybridStore(t)
-			hybridTestImages(t, tc.source, 8192, store.localDir, store.sharedDir)
+			store, calls := newFakeCubestorStore(t)
+			cubestorTestImages(t, tc.source, 8192, store.localDir, store.sharedDir)
 			if err := tc.invoke(store); err != nil {
 				t.Fatal(err)
 			}
@@ -1791,7 +1791,7 @@ func TestHybridCloneFollowFlags(t *testing.T) {
 	}
 }
 
-func TestHybridGetSizeBytesRejectsMalformedStatOutput(t *testing.T) {
+func TestCubestorGetSizeBytesRejectsMalformedStatOutput(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
@@ -1807,7 +1807,7 @@ func TestHybridGetSizeBytesRejectsMalformedStatOutput(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store, _ := newFakeHybridStore(t)
+			store, _ := newFakeCubestorStore(t)
 			store.run = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 				return []byte(tc.out), nil
 			}
@@ -1818,7 +1818,7 @@ func TestHybridGetSizeBytesRejectsMalformedStatOutput(t *testing.T) {
 	}
 }
 
-func TestHybridNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
+func TestCubestorNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	localDir := filepath.Join(root, "local")
@@ -1838,10 +1838,10 @@ func TestHybridNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := newHybridStore(&Config{
+	store, err := newCubestorStore(&Config{
 		DataPath: root,
 		Cow: CowInlineConfig{
-			Hybrid: CowHybridUserConfig{
+			Cubestor: CowCubestorUserConfig{
 				Enable:          true,
 				ConfigPath:      confPath,
 				CubestorCLIPath: executable,
@@ -1851,7 +1851,7 @@ func TestHybridNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("newHybridStore: %v", err)
+		t.Fatalf("newCubestorStore: %v", err)
 	}
 	if store.socketPath != "127.0.0.1:4420" {
 		t.Fatalf("endpoint = %q, want 127.0.0.1:4420", store.socketPath)
@@ -1863,23 +1863,23 @@ func TestHybridNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
 	var calls []string
 	var rawCalls []string
 	attached := false
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
 		if device == "/dev/nvme1n1" && attached {
-			return hybridDeviceIdentity{
+			return cubestorDeviceIdentity{
 				Socket:    "127.0.0.1:4420",
 				Name:      "sb-nvme-vol",
 				SizeBytes: 8 << 20,
 			}, nil
 		}
-		return hybridDeviceIdentity{}, os.ErrNotExist
+		return cubestorDeviceIdentity{}, os.ErrNotExist
 	}
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		calls = append(calls, hybridTestCLI(args))
+		calls = append(calls, cubestorTestCLI(args))
 		rawCalls = append(rawCalls, strings.Join(args, " "))
-		cmd := hybridTestArgs(args)
+		cmd := cubestorTestArgs(args)
 		switch cmd[0] {
 		case "create":
-			hybridTestImages(t, "sb-nvme-vol", 8<<20, localDir, sharedDir)
+			cubestorTestImages(t, "sb-nvme-vol", 8<<20, localDir, sharedDir)
 			return []byte("created\n"), nil
 		case "attach":
 			attached = true
@@ -1953,9 +1953,9 @@ func TestHybridNVMeLifecycleUsesGenericCommandsAndConfig(t *testing.T) {
 	}
 }
 
-func TestHybridInfoNotFoundMapsToErrCowObjectMissing(t *testing.T) {
+func TestCubestorInfoNotFoundMapsToErrCowObjectMissing(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	store.run = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
 		return []byte("cubestorcli: info: tpl-missing not found\n"), errors.New("exit status 1")
 	}
@@ -1965,11 +1965,11 @@ func TestHybridInfoNotFoundMapsToErrCowObjectMissing(t *testing.T) {
 	}
 }
 
-func TestHybridCreateMapsSharedAlreadyExists(t *testing.T) {
+func TestCubestorCreateMapsSharedAlreadyExists(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
+	store, _ := newFakeCubestorStore(t)
 	store.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		if hybridTestArgs(args)[0] == "create" {
+		if cubestorTestArgs(args)[0] == "create" {
 			return []byte("/shared/tpl-remote already exists\n"), errors.New("exit status 1")
 		}
 		return []byte("ok\n"), nil
@@ -1980,15 +1980,15 @@ func TestHybridCreateMapsSharedAlreadyExists(t *testing.T) {
 	}
 }
 
-func TestHybridPublisherPrunesExpiredAndForgottenStates(t *testing.T) {
+func TestCubestorPublisherPrunesExpiredAndForgottenStates(t *testing.T) {
 	t.Parallel()
-	store, _ := newFakeHybridStore(t)
-	pub := &hybridPublisher{
+	store, _ := newFakeCubestorStore(t)
+	pub := &cubestorPublisher{
 		store: store,
-		states: map[string]*hybridPublishState{
+		states: map[string]*cubestorPublishState{
 			"expired": {
 				done:     make(chan struct{}),
-				finished: time.Now().Add(-hybridPublishStateTTL - time.Second),
+				finished: time.Now().Add(-cubestorPublishStateTTL - time.Second),
 			},
 			"recent": {
 				done:     make(chan struct{}),
@@ -2037,12 +2037,12 @@ func TestHybridPublisherPrunesExpiredAndForgottenStates(t *testing.T) {
 	}
 }
 
-func TestHybridFlushDeviceLightFlushesWithoutDetaching(t *testing.T) {
-	store, calls := newFakeHybridStore(t)
+func TestCubestorFlushDeviceLightFlushesWithoutDetaching(t *testing.T) {
+	store, calls := newFakeCubestorStore(t)
 	mem := "tpl-snap-flush-light-memory"
-	hybridTestImages(t, mem, 8192, store.localDir, store.sharedDir)
-	store.readDevice = func(device string) (hybridDeviceIdentity, error) {
-		return hybridDeviceIdentity{
+	cubestorTestImages(t, mem, 8192, store.localDir, store.sharedDir)
+	store.readDevice = func(device string) (cubestorDeviceIdentity, error) {
+		return cubestorDeviceIdentity{
 			Name:      mem,
 			Socket:    store.socketPath,
 			SizeBytes: 8192,

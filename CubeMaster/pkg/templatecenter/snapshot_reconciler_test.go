@@ -593,12 +593,12 @@ func TestReclaimTimedOutSnapshotRecordSettlesPendingRemoteStatus(t *testing.T) {
 		wantWatch        bool
 	}{
 		{
-			name: "creating hybrid pending with cubelet failed settles failed",
+			name: "creating cubestor pending with cubelet failed settles failed",
 			rec: models.SnapshotRecord{
-				SnapshotID:   "snap-hybrid-pending",
+				SnapshotID:   "snap-cubestor-pending",
 				OriginNodeIP: "10.0.0.1",
 				Status:       StatusCreating,
-				Backend:      constants.SnapshotBackendHybrid,
+				Backend:      constants.SnapshotBackendCubestor,
 				RemoteStatus: constants.RemoteStatusPending,
 			},
 			statusRsp:        &snapshotv1.StatusResponse{State: constants.RemoteStatusFailed},
@@ -640,12 +640,12 @@ func TestReclaimTimedOutSnapshotRecordSettlesPendingRemoteStatus(t *testing.T) {
 			wantWatch:        true,
 		},
 		{
-			name: "creating hybrid pending with status query error hands off to remotestatus",
+			name: "creating cubestor pending with status query error hands off to remotestatus",
 			rec: models.SnapshotRecord{
-				SnapshotID:   "snap-hybrid-err",
+				SnapshotID:   "snap-cubestor-err",
 				OriginNodeIP: "10.0.0.1",
 				Status:       StatusCreating,
-				Backend:      constants.SnapshotBackendHybrid,
+				Backend:      constants.SnapshotBackendCubestor,
 				RemoteStatus: constants.RemoteStatusPending,
 			},
 			statusErr:        errors.New("node unreachable"),
@@ -691,24 +691,24 @@ func TestReclaimTimedOutSnapshotRecordSettlesPendingRemoteStatus(t *testing.T) {
 			wantHasRemote: false,
 		},
 		{
-			name: "creating hybrid already inprogress is preserved",
+			name: "creating cubestor already inprogress is preserved",
 			rec: models.SnapshotRecord{
-				SnapshotID:   "snap-hybrid-inprogress",
+				SnapshotID:   "snap-cubestor-inprogress",
 				OriginNodeIP: "10.0.0.1",
 				Status:       StatusCreating,
-				Backend:      constants.SnapshotBackendHybrid,
+				Backend:      constants.SnapshotBackendCubestor,
 				RemoteStatus: constants.RemoteStatusInProgress,
 			},
 			wantStatus:    StatusFailed,
 			wantHasRemote: false,
 		},
 		{
-			name: "deleting hybrid does not overwrite remote_status",
+			name: "deleting cubestor does not overwrite remote_status",
 			rec: models.SnapshotRecord{
-				SnapshotID:   "snap-hybrid-deleting",
+				SnapshotID:   "snap-cubestor-deleting",
 				OriginNodeIP: "10.0.0.1",
 				Status:       StatusDeleting,
-				Backend:      constants.SnapshotBackendHybrid,
+				Backend:      constants.SnapshotBackendCubestor,
 				RemoteStatus: constants.RemoteStatusPending,
 			},
 			wantStatus:    StatusDeleted,

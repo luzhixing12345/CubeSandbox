@@ -21,11 +21,11 @@ import (
 	cubeboxv1 "github.com/tencentcloud/CubeSandbox/pkgs/proto/services/cubebox/v1"
 )
 
-// jfs and hybrid keep replica rows meaning "built the shared package":
+// jfs and cubestor keep replica rows meaning "built the shared package":
 // distribution only caches the ext4 and must not fabricate replica rows, on any
 // alias or spelling of the backend.
 func TestDistributionReplicaWriteMode(t *testing.T) {
-	for _, backend := range []string{"jfs", "JuiceFS", "juicefs", "hybrid", "cubestor"} {
+	for _, backend := range []string{"jfs", "JuiceFS", "juicefs", "cubestor", "Cubestor"} {
 		if got := jobReplicaWrite(backend); got != replicaWriteNone {
 			t.Fatalf("backend %q must not write replica rows during distribution, got %v", backend, got)
 		}
@@ -37,27 +37,27 @@ func TestDistributionReplicaWriteMode(t *testing.T) {
 	}
 }
 
-// hybrid stores its template objects in the shared remote directory every node
+// cubestor stores its template objects in the shared remote directory every node
 // mounts, so exactly one node may build it; two nodes creating the same
 // <template>-build-rootfs there fail with "already exists".
-func TestTemplateBuildTargetsBuildsHybridOnOneNode(t *testing.T) {
+func TestTemplateBuildTargetsBuildsCubestorOnOneNode(t *testing.T) {
 	a, b, c := testNode("a", "10.0.0.1"), testNode("b", "10.0.0.2"), testNode("c", "10.0.0.3")
 	a.SetSchedulingDisabled(true)
 	b.SetSchedulingDisabled(true)
 	all := []*node.Node{a, b, c}
 
 	for i := 0; i < 20; i++ {
-		got := templateBuildTargets("hybrid", true, all)
+		got := templateBuildTargets("cubestor", true, all)
 		if len(got) != 1 || got[0] != c {
-			t.Fatalf("hybrid targets = %+v, want only the schedulable node", got)
+			t.Fatalf("cubestor targets = %+v, want only the schedulable node", got)
 		}
 	}
-	// hybrid ignores host-fact variants: it is one package on a shared volume.
-	if got := templateBuildTargets("hybrid", false, all); len(got) != 1 || got[0] != c {
-		t.Fatalf("hybrid targets without variants = %+v, want one node", got)
+	// cubestor ignores host-fact variants: it is one package on a shared volume.
+	if got := templateBuildTargets("cubestor", false, all); len(got) != 1 || got[0] != c {
+		t.Fatalf("cubestor targets without variants = %+v, want one node", got)
 	}
-	if got := templateBuildTargets("hybrid", true, nil); len(got) != 0 {
-		t.Fatalf("hybrid targets of no node = %d", len(got))
+	if got := templateBuildTargets("cubestor", true, nil); len(got) != 0 {
+		t.Fatalf("cubestor targets of no node = %d", len(got))
 	}
 }
 

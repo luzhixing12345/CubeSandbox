@@ -343,10 +343,10 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		return snapshotErr, rootfsErr
 	}
 
+	memoryDeactivateStarted := false
 	// How the rootfs ends up being committed decides whether a cross-node cold
 	// boot may trust it; it is recorded on the artifact and in the response.
 	capture := snapshotmode.CaptureLive
-	memoryDeactivateStarted := false
 	if useCoordinatedSnapshotPath(shimCapability, mode) {
 		recordShimCapabilityDecision(decisionCoordinatedCapture, shimCapability)
 		capture = snapshotmode.CaptureForMode(mode)
@@ -376,6 +376,9 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 				payload.MemoryDevPath(), snapshotTypeForCmd, sourceRootfs.DevPath, mode,
 			)
 			if captureErr == nil {
+				// A cold boot mounts what the package names, so the package must
+				// name the layer this sandbox actually uses -- see
+				// recordSnapshotPackage for why it cannot be derived.
 				captureErr = recordSnapshotPackage(layout.MetaWork, effectiveSandboxWritableLayer(cb), capture)
 			}
 			if shimRejectsCapture(captureErr, shimCapability) {
@@ -409,7 +412,7 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 			}()
 
 			var memoryFlushErr error
-			if storage.IsHybridBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
+			if storage.IsCubestorBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
 				memoryDeactivateStarted = true
 				memoryFlushErr = storage.FlushObjectCacheFor(
 					frozenCtx, backend, payload.memory.Name, payload.memory.Kind,
@@ -508,16 +511,16 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		rsp.Ret.RetMsg = fmt.Sprintf("invalid snapshot metadata: %v", err)
 		return rsp, nil
 	}
-	// Finalize snapshot volumes before returning. Hybrid keeps the captured
-	// memory device attached (with its page-cache pin) for warm local snapshot
-	// starts, and only pushes dirty block-device pages down to cubestord via
-	// flush --light; the background publisher fsyncs and merges to shared.
+	// Finalize snapshot volumes before returning. Cubestor keeps the captured
+	// memory device attached for warm local snapshot starts, and only pushes
+	// dirty block-device pages down to cubestord via flush --light; the
+	// background publisher fsyncs and merges to shared.
 	//
 	// The VMM does not fsync the memory device after dumping dirty pages, so
 	// without flush --light the daemon may not have received all captured bytes
 	// before the background publisher reads the local overlay file.
 	memoryToDeactivate := payload.memory
-	if storage.IsHybridBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
+	if storage.IsCubestorBackend(backend) && payload.memory != nil && payload.memory.Name != "" {
 		if !memoryDeactivateStarted {
 			if err := storage.FlushObjectCacheFor(publishPhaseCtx, backend, payload.memory.Name, payload.memory.Kind); err != nil {
 				cleanupArtifacts()
@@ -585,10 +588,10 @@ func (s *service) CommitSandbox(ctx context.Context, req *cubebox.CommitSandboxR
 		Backend:           backend,
 	})
 	if catalogErr != nil {
-		if backend == cow.BackendHybrid {
+		if backend == cow.BackendCubestor {
 			cleanupArtifacts()
 			rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
-			rsp.Ret.RetMsg = fmt.Sprintf("failed to persist hybrid snapshot catalog: %v", catalogErr)
+			rsp.Ret.RetMsg = fmt.Sprintf("failed to persist cubestor snapshot catalog: %v", catalogErr)
 			return rsp, nil
 		}
 		// Catalog write failures do not invalidate the snapshot: master will
@@ -1032,8 +1035,8 @@ func (s *service) cleanupTemplate(ctx context.Context, req *cubebox.CleanupTempl
 			rsp.TemplateID)
 		return rsp, nil
 	}
-	if backend == cow.BackendHybrid {
-		if err := storage.WaitHybridSnapshotPublish(ctx, rsp.TemplateID); err != nil {
+	if backend == cow.BackendCubestor {
+		if err := storage.WaitCubestorSnapshotPublish(ctx, rsp.TemplateID); err != nil {
 			rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
 			rsp.Ret.RetMsg = err.Error()
 			return rsp, nil
@@ -1072,8 +1075,8 @@ func (s *service) cleanupTemplate(ctx context.Context, req *cubebox.CleanupTempl
 		rsp.Ret.RetCode = rerr.Code()
 		rsp.Ret.RetMsg = rerr.Message()
 	}
-	if backend == cow.BackendHybrid {
-		if err := storage.RemoveHybridSnapshotMetadata(rsp.TemplateID); err != nil {
+	if backend == cow.BackendCubestor {
+		if err := storage.RemoveCubestorSnapshotMetadata(rsp.TemplateID); err != nil {
 			rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
 			rsp.Ret.RetMsg = err.Error()
 			return rsp, nil
@@ -1135,8 +1138,8 @@ func finalizeCleanupRefs(backend, templateID string, refs []storage.CowObjectRef
 
 func otherCowBackend(backend string) string {
 	normalized, err := resolveRequestStorageBackend(backend)
-	if err == nil && normalized == cow.BackendHybrid {
-		return cow.BackendHybrid
+	if err == nil && normalized == cow.BackendCubestor {
+		return cow.BackendCubestor
 	}
 	if err == nil && normalized == cow.BackendS3 {
 		return cow.BackendXFS

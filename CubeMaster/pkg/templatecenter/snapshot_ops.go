@@ -592,10 +592,10 @@ func runSnapshotCreateJob(ctx context.Context, jobID, sandboxID, nodeID, nodeIP 
 	exportUUIDs := ""
 	if constants.IsRemoteTrackedBackend(commitBackend) {
 		raw := strings.TrimSpace(commitRsp.GetRemoteUuids())
-		if constants.IsJFSBackend(commitBackend) || constants.IsHybridBackend(commitBackend) {
+		if constants.IsJFSBackend(commitBackend) || constants.IsCubestorBackend(commitBackend) {
 			// JFS readiness tracks writeback drain, not a set of paths that
 			// another node must import. The shared namespace needs no UUIDs.
-			// Hybrid merges its local overlay into the same shared namespace in
+			// Cubestor merges its local overlay into the same shared namespace in
 			// the background, so it settles the same way.
 			snapUpdates["export_uuids"] = ""
 			snapUpdates["remote_status"] = constants.RemoteStatusInProgress
@@ -999,7 +999,7 @@ func runSnapshotRollbackJob(ctx context.Context, jobID, sandboxID, snapshotID, n
 //
 // Only backends whose delete depends on the shared image are checked: XFS keeps
 // everything locally, and S3 delete removes its own uploaded objects without
-// coordinating with the uploader. For jfs/hybrid the shared image IS the
+// coordinating with the uploader. For jfs/cubestor the shared image IS the
 // package, so deleting while a merge is still writing would either fail on the
 // local lock or leave a half-published image behind.
 func ensureSnapshotRemoteSettled(rec *models.SnapshotRecord, snapshotID string) error {
@@ -1073,8 +1073,8 @@ func DeleteSnapshot(ctx context.Context, requestID, snapshotID, instanceType str
 		if strings.EqualFold(rec.Status, StatusDeleting) {
 			return fmt.Errorf("%w: snapshot %s is already deleting", ErrTemplateAttemptInProgress, snapshotID)
 		}
-		// A shared-remote package (jfs, hybrid) is only deletable once every
-		// volume has reached the shared image. Hybrid publishes asynchronously:
+		// A shared-remote package (jfs, cubestor) is only deletable once every
+		// volume has reached the shared image. Cubestor publishes asynchronously:
 		// the snapshot RPC returns as soon as its data is durable locally, then a
 		// background merge copies the local overlay into the shared image. The
 		// merge needs an exclusive lock on each local overlay, so deleting
@@ -1261,7 +1261,7 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 	if constants.IsRemoteTrackedBackend(backend) {
 		commitRejected := commitRsp != nil && (commitRsp.GetRet() == nil ||
 			int(commitRsp.GetRet().GetRetCode()) != int(errorcode.ErrorCode_Success))
-		if !commitRejected && cleanupFailed && (constants.IsJFSBackend(backend) || constants.IsHybridBackend(backend)) {
+		if !commitRejected && cleanupFailed && (constants.IsJFSBackend(backend) || constants.IsCubestorBackend(backend)) {
 			// CommitSandbox either succeeded or its response was lost, and local
 			// cleanup failed, so Cubelet may still be publishing/writing back.
 			// Query Cubelet before settling to a terminal remote_status.
@@ -1298,7 +1298,7 @@ func failSnapshotCreateJob(ctx context.Context, jobID, snapshotID, nodeIP, snaps
 const uncertainRemoteStatusQueryTimeout = 5 * time.Second
 
 // resolveUncertainRemoteStatus queries Cubelet's actual publish state when a
-// jfs/hybrid snapshot create fails or times out with an uncertain commit
+// jfs/cubestor snapshot create fails or times out with an uncertain commit
 // outcome. Only an explicit terminal answer (ready/failed) settles the row;
 // an active publish or unreachable node hands off to remote_status=inprogress
 // so DeleteSnapshot waits until remotestatus confirms publication has finished.

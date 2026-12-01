@@ -324,7 +324,7 @@ func reclaimTimedOutSnapshotRecord(ctx context.Context, rec models.SnapshotRecor
 	if status == StatusFailed &&
 		constants.IsRemoteTrackedBackend(rec.Backend) &&
 		strings.EqualFold(strings.TrimSpace(rec.RemoteStatus), constants.RemoteStatusPending) {
-		if constants.IsJFSBackend(rec.Backend) || constants.IsHybridBackend(rec.Backend) {
+		if constants.IsJFSBackend(rec.Backend) || constants.IsCubestorBackend(rec.Backend) {
 			// Master may have exited after CommitSandbox succeeded on Cubelet
 			// but before persisting remote_status=inprogress. Query Cubelet
 			// instead of blindly marking failed, which would let DeleteSnapshot
