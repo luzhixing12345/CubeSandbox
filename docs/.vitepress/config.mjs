@@ -467,8 +467,8 @@ export default withMermaid(defineConfig({
                   collapsed: true,
                   items: [
                     { text: '跨机条件', link: '/zh/guide/cross-node-snapshot/requirements' },
-                    { text: 'JuiceFS 服务配置', link: '/zh/guide/cross-node-snapshot/juicefs' },
                     { text: 'Cubestor 服务配置', link: '/zh/guide/cross-node-snapshot/cubestor' },
+                    { text: 'JuiceFS 服务配置', link: '/zh/guide/cross-node-snapshot/juicefs' },
                     { text: 'CubeS3lvol 服务配置（即将废弃）', link: '/zh/guide/cross-node-snapshot/cubes3lvol' }
                   ]
                 }
