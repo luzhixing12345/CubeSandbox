@@ -25,6 +25,11 @@ die() { echo "die: $*" >&2; exit 1; }
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
+# write_cubestor_conf converts reclaim watermarks with cubestor_quota_parse_mib,
+# which lives in the shared quota helper mount.sh sources at startup.
+# shellcheck source=../scripts/common/cubestor_quota.sh
+source "${ONE_CLICK_DIR}/scripts/common/cubestor_quota.sh"
+
 conf_src="$(sed -n '/^write_cubestor_conf() {/,/^}/p' "${MOUNT_SH}")"
 [[ -n "${conf_src}" ]] || fail "write_cubestor_conf not found in ${MOUNT_SH}"
 eval "${conf_src}"
@@ -58,18 +63,39 @@ backend_section | grep -q '^reclaim' \
   && fail "reclaim keys must not be emitted when the env is unset"
 grep -q '^local-dir' "${CUBESTOR_CONF}" || fail "[backend] local-dir missing"
 
-echo "== env values are written verbatim"
+echo "== size suffixes are converted to the MiB cubestord reads"
 setup
 export CUBE_CUBESTOR_RECLAIM=2
-export CUBE_CUBESTOR_RECLAIM_LOW=10240
-export CUBE_CUBESTOR_RECLAIM_HIGH=51200
+export CUBE_CUBESTOR_RECLAIM_LOW=10G
+export CUBE_CUBESTOR_RECLAIM_HIGH=100G
 export CUBE_CUBESTOR_RECLAIM_INTERVAL=60
 write_cubestor_conf >/dev/null
 backend_section > "${TMP_DIR}/backend.txt"
 grep -qx 'reclaim = 2' "${TMP_DIR}/backend.txt" || fail "reclaim not written"
-grep -qx 'reclaim-low = 10240' "${TMP_DIR}/backend.txt" || fail "reclaim-low not written"
-grep -qx 'reclaim-high = 51200' "${TMP_DIR}/backend.txt" || fail "reclaim-high not written"
+grep -qx 'reclaim-low = 10240' "${TMP_DIR}/backend.txt" || fail "10G should become 10240 MiB"
+grep -qx 'reclaim-high = 102400' "${TMP_DIR}/backend.txt" || fail "100G should become 102400 MiB"
 grep -qx 'reclaim-interval = 60' "${TMP_DIR}/backend.txt" || fail "reclaim-interval not written"
+
+echo "== bare MiB is still accepted"
+setup
+export CUBE_CUBESTOR_RECLAIM_LOW=2048
+write_cubestor_conf >/dev/null
+grep -qx 'reclaim-low = 2048' "${CUBESTOR_CONF}" || fail "bare MiB should pass through"
+
+echo "== zero stays zero"
+setup
+export CUBE_CUBESTOR_RECLAIM_LOW=0
+write_cubestor_conf >/dev/null
+grep -qx 'reclaim-low = 0' "${CUBESTOR_CONF}" || fail "0 should pass through"
+
+echo "== an invalid watermark is rejected"
+setup
+export CUBE_CUBESTOR_RECLAIM_LOW=notasize
+if ( write_cubestor_conf ) >"${TMP_DIR}/bad.out" 2>&1; then
+  fail "invalid reclaim-low must be rejected"
+fi
+grep -q 'not a size' "${TMP_DIR}/bad.out" || fail "rejection should explain the expected form"
+grep -q 'notasize' "${TMP_DIR}/bad.out" || fail "rejection should keep the bad value"
 
 echo "== reclaim keys stay inside [backend]"
 # They must land before [cli]; otherwise cubestord would parse them under the

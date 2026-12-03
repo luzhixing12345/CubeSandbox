@@ -1252,11 +1252,11 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3_BUCKET'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3LVOL_BUCKET'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_OPS_S3_BUCKET'
-  # The local layer is capped with an XFS project quota (default 20G). Keep the
+  # The local layer is capped with an XFS project quota (default 1024G). Keep the
   # env default, the apply call on every service start, and the failure checks
   # wired together: dropping any one of them silently removes the cap.
-  assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_QUOTA=100G'
-  assert_contains "${install_sh}" 'CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-100G}"'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_QUOTA=1024G'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-1024G}"'
   assert_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA"'
   assert_contains "${install_sh}" 'check_cubestor_quota_preflight'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'cubestor_quota_apply "${LOCAL_DIR}"'
@@ -1274,14 +1274,16 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${env_example}" 'CUBE_CUBESTOR_MAX_OPEN_FILES'
   assert_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_MAX_OPEN_FILES"'
   # Reclaim defaults to level 2 (level 1 only drops orphans, so a busy node grows
-  # until the disk fills) with the documented 10G/50G free-space watermarks.
+  # until the disk fills) with the documented 10G/100G free-space watermarks.
   # These are one-click env defaults only: cubestor-mount.sh writes them into
   # cubestor.conf on each start, so cubestord's own default (level 1) stays
   # untouched for hand-run deployments.
   assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM=2'
-  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_LOW=10240'
-  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_HIGH=51200'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_LOW=10G'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_HIGH=100G'
   assert_contains "${install_sh}" 'CUBE_CUBESTOR_RECLAIM="${CUBE_CUBESTOR_RECLAIM:-2}"'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_RECLAIM_LOW="${CUBE_CUBESTOR_RECLAIM_LOW:-10G}"'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_RECLAIM_HIGH="${CUBE_CUBESTOR_RECLAIM_HIGH:-100G}"'
   # The env -> cubestor.conf bridge is what makes those values effective.
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'for key in reclaim reclaim-low reclaim-high'
   # Cubelet bounds metadata calls tightly and `sync` separately: sharing one

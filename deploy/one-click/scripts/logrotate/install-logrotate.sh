@@ -12,6 +12,20 @@ log() { echo "[one-click-logrotate] $*" >&2; }
 die() { echo "[one-click-logrotate] ERROR: $*" >&2; exit 1; }
 
 escape_sed() { printf '%s' "$1" | sed -e 's/[|&\\]/\\&/g'; }
+# Render @KEY@ placeholders without the sed escaping pitfalls: the values here
+# are paths and integers, and logrotate policy is not a place for quoting games.
+render_template() {
+  local src="$1" dst="$2"
+  shift 2
+  local key value content
+  content="$(cat "${src}")"
+  while (( $# >= 2 )); do
+    key="$1"; value="$2"; shift 2
+    content="${content//@${key}@/${value}}"
+  done
+  printf '%s\n' "${content}" >"${dst}"
+}
+
 
 require_root() {
   [[ "${EUID}" -eq 0 || "${ONE_CLICK_LOGROTATE_ALLOW_NONROOT:-0}" == "1" ]] \
@@ -109,6 +123,39 @@ cleanup_work_dir() {
   return 0
 }
 
+# Cubestor's rotation target, resolved the same way cubestor-mount.sh resolves
+# it for cubestor.conf's log-file. Returns 1 when the path is unusable as a
+# rotation target, which means "do not install a policy for it".
+resolve_cubestor_log() {
+  local path="$1"
+  [[ "${path}" == /* ]] || { log "WARNING: CUBE_CUBESTOR_LOG_FILE must be absolute; got '${path}'"; return 1; }
+  # logrotate resolves globs and symlinks itself; a policy pointing at either
+  # would rotate something other than the file cubestord writes.
+  if [[ "${path}" == *'*'* || "${path}" == *'?'* || "${path}" == *'['* ]]; then
+    log "WARNING: CUBE_CUBESTOR_LOG_FILE must not contain glob characters; got '${path}'"
+    return 1
+  fi
+  # An existing target must be a plain regular file: rotating a symlink or a
+  # device node would either follow it or corrupt something else.
+  if [[ -L "${path}" ]]; then
+    log "WARNING: CUBE_CUBESTOR_LOG_FILE is a symlink; refusing to rotate it (${path})"
+    return 1
+  fi
+  if [[ -e "${path}" && ! -f "${path}" ]]; then
+    log "WARNING: CUBE_CUBESTOR_LOG_FILE is not a regular file; refusing to rotate it (${path})"
+    return 1
+  fi
+}
+
+# Render the cubestor rotation policy. Rotation is off by default because the
+# service is opt-in: a node that never enables Cubestor should not carry an
+# hourly check for a file that will never exist.
+render_cubestor_policy() {
+  local dst="$1" size="$2" rotate="$3" logfile="$4"
+  render_template "${CUBESTOR_POLICY_SRC}" "${dst}" \
+    LOG "${logfile}" SIZE "${size}" ROTATE "${rotate}"
+}
+
 # Report a storage policy that could not be refreshed. The host policy and the
 # shared timer are handled independently: a storage-side problem never costs
 # CubeShim and VMM their rotation.
@@ -128,6 +175,8 @@ main() {
   LEGACY_DST="${CUBE_SANDBOX_LOGROTATE_LEGACY_DST:-/etc/logrotate.d/cubesandbox}"
   UNIT_DIR="${ONE_CLICK_SYSTEMD_UNIT_INSTALL_DIR:-/etc/systemd/system}"
   S3LVOL_DST="$(dirname "${POLICY_DST}")/s3lvol"
+  CUBESTOR_POLICY_SRC="${CUBE_SANDBOX_LOGROTATE_CUBESTOR_SRC:-${SCRIPT_DIR}/cubestor}"
+  CUBESTOR_DST="$(dirname "${POLICY_DST}")/cubestor"
   require_root
   [[ -f "${POLICY_SRC}" && -f "${SERVICE_SRC}" && -f "${TIMER_SRC}" ]] \
     || die "logrotate sources missing under ${SCRIPT_DIR}"
@@ -135,6 +184,10 @@ main() {
   # Storage policy action: "install" a validated candidate, "keep" whatever is
   # live (enabled but the candidate is unusable), or "remove" (disabled).
   local s3_candidate="" s3_action="remove"
+  # Cubestor follows the same three-state model, driven by its own switch. The
+  # policy is rendered rather than copied because its target path comes from
+  # CUBE_CUBESTOR_LOG_FILE and must match cubestor.conf's log-file.
+  local cubestor_candidate="" cubestor_action="remove"
   LOGROTATE_WORK_DIR="$(mktemp -d)"
   trap cleanup_work_dir EXIT
   if [[ "${ONE_CLICK_ENABLE_S3LVOL:-0}" == "1" ]]; then
@@ -143,6 +196,23 @@ main() {
     if ! python3 "${SCRIPT_DIR}/s3lvol_policy.py" render "${SCRIPT_DIR}/s3lvol" >"${s3_candidate}"; then
       skip_storage_policy "could not render storage log policy"
       s3_action="keep"
+    fi
+  fi
+  if [[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]]; then
+    if [[ ! -f "${CUBESTOR_POLICY_SRC}" ]]; then
+      log "WARNING: cubestor log policy template missing (${CUBESTOR_POLICY_SRC}); cubestor log rotation is not installed"
+    elif resolve_cubestor_log "${CUBE_CUBESTOR_LOG_FILE:-/var/log/cubestord.log}"; then
+      cubestor_candidate="${LOGROTATE_WORK_DIR}/cubestor"
+      cubestor_action="install"
+      render_cubestor_policy "${cubestor_candidate}" \
+        "${CUBE_CUBESTOR_LOG_ROTATE_SIZE:-256M}" \
+        "${CUBE_CUBESTOR_LOG_ROTATE_COUNT:-8}" \
+        "${CUBE_CUBESTOR_LOG_FILE:-/var/log/cubestord.log}"
+    else
+      # Enabling the backend with an unusable log target is a configuration
+      # error worth surfacing, but it must not cost the other policies.
+      log "WARNING: cubestor log rotation skipped for '${CUBE_CUBESTOR_LOG_FILE:-/var/log/cubestord.log}'"
+      cubestor_action="keep"
     fi
   fi
 
@@ -154,6 +224,10 @@ main() {
     case "${s3_action}" in
       install) [[ -e "${S3LVOL_DST}" ]] || install -m 0644 "${s3_candidate}" "${S3LVOL_DST}" ;;
       remove) rm -f "${S3LVOL_DST}" ;;
+    esac
+    case "${cubestor_action}" in
+      install) [[ -e "${CUBESTOR_DST}" ]] || install -m 0644 "${cubestor_candidate}" "${CUBESTOR_DST}" ;;
+      remove) rm -f "${CUBESTOR_DST}" ;;
     esac
     log "WARNING: logrotate missing; policies staged but timer not installed or enabled"
     log "         install logrotate, then re-run: bash ${SCRIPT_DIR}/install-logrotate.sh"
@@ -175,6 +249,10 @@ main() {
     skip_storage_policy "storage log policy rejected"
     s3_action="keep"
   fi
+  if [[ "${cubestor_action}" == "install" ]] && ! validate_policy "${cubestor_candidate}" "${CUBESTOR_DST}"; then
+    log "WARNING: cubestor log policy rejected; cubestor log rotation not installed"
+    cubestor_action="keep"
+  fi
 
   install -d -m 0755 "$(dirname "${POLICY_DST}")"
   install -m 0644 "${POLICY_SRC}" "${POLICY_DST}"
@@ -185,6 +263,15 @@ main() {
       log "installed ${S3LVOL_DST}"
       ;;
     remove) rm -f "${S3LVOL_DST}" ;;
+  esac
+  case "${cubestor_action}" in
+    install)
+      install -m 0644 "${cubestor_candidate}" "${CUBESTOR_DST}"
+      log "installed ${CUBESTOR_DST} (rotating ${CUBE_CUBESTOR_LOG_FILE:-/var/log/cubestord.log} by size)"
+      ;;
+    remove)
+      rm -f "${CUBESTOR_DST}"
+      ;;
   esac
   install -d -m 0755 "${UNIT_DIR}"
   render_service "${SERVICE_SRC}" "${UNIT_DIR}/cube-sandbox-logrotate.service" \

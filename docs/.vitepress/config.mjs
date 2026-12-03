@@ -215,7 +215,7 @@ export default withMermaid(defineConfig({
                   text: 'Cross-Node Migration',
                   collapsed: true,
                   items: [
-                    { text: 'Requirements', link: '/guide/cross-node-snapshot/requirements' },
+                    { text: 'Migration Overview', link: '/guide/cross-node-snapshot/requirements' },
                     { text: 'JuiceFS Service', link: '/guide/cross-node-snapshot/juicefs' },
                     { text: 'CubeS3lvol Service (Deprecated)', link: '/guide/cross-node-snapshot/cubes3lvol' }
                   ]
@@ -466,8 +466,9 @@ export default withMermaid(defineConfig({
                   text: '跨机迁移',
                   collapsed: true,
                   items: [
-                    { text: '跨机条件', link: '/zh/guide/cross-node-snapshot/requirements' },
+                    { text: '跨机迁移说明', link: '/zh/guide/cross-node-snapshot/requirements' },
                     { text: 'Cubestor 服务配置', link: '/zh/guide/cross-node-snapshot/cubestor' },
+                    { text: 'Cubestor 共享后端插件', link: '/zh/guide/cross-node-snapshot/cubestor-plugins' },
                     { text: 'JuiceFS 服务配置', link: '/zh/guide/cross-node-snapshot/juicefs' },
                     { text: 'CubeS3lvol 服务配置（即将废弃）', link: '/zh/guide/cross-node-snapshot/cubes3lvol' }
                   ]

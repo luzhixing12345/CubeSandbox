@@ -1,4 +1,4 @@
-# Cross-node migration requirements
+# Cross-node migration overview
 
 **Cross-node migration** here means restoring a Pause package or starting from a Snapshot on another node with Resume / FromSnap. It is not live migration of a running VM.
 

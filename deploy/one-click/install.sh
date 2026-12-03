@@ -2104,7 +2104,7 @@ CUBE_CUBESTOR_LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubest
 # Local-layer cap enforced with an XFS project quota (see scripts/common/
 # cubestor_quota.sh). Kept as a size string because 20G/20480M/20GiB are all
 # accepted and normalised at apply time.
-CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-100G}"
+CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-1024G}"
 CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID="${CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID:-4242}"
 # Empty means "keep the unit's LimitNOFILE=524288:infinity default", so an unset
 # value never tightens the limit an operator already relies on.
@@ -2129,10 +2129,11 @@ CUBE_CUBESTOR_NBDS_MAX="${CUBE_CUBESTOR_NBDS_MAX:-1000}"
 CUBE_CUBESTOR_NBD_MAX_PART="${CUBE_CUBESTOR_NBD_MAX_PART:-15}"
 # Reclaim defaults to level 2 so a busy node evicts synced local copies once
 # free space drops below RECLAIM_LOW instead of growing until the disk fills.
-# The watermarks are MiB of free space inside the local quota.
+# The watermarks are free space inside the local quota, in the same G/M form as
+# CUBE_CUBESTOR_LOCAL_QUOTA; mount.sh converts them to bare MiB for cubestord.
 CUBE_CUBESTOR_RECLAIM="${CUBE_CUBESTOR_RECLAIM:-2}"
-CUBE_CUBESTOR_RECLAIM_LOW="${CUBE_CUBESTOR_RECLAIM_LOW:-10240}"
-CUBE_CUBESTOR_RECLAIM_HIGH="${CUBE_CUBESTOR_RECLAIM_HIGH:-51200}"
+CUBE_CUBESTOR_RECLAIM_LOW="${CUBE_CUBESTOR_RECLAIM_LOW:-10G}"
+CUBE_CUBESTOR_RECLAIM_HIGH="${CUBE_CUBESTOR_RECLAIM_HIGH:-100G}"
 CUBE_CUBESTOR_RECLAIM_INTERVAL="${CUBE_CUBESTOR_RECLAIM_INTERVAL:-60}"
 # Cubelet-side CLI bounds: metadata commands finish fast, `sync` merges into the
 # shared image and needs minutes. Empty leaves Cubelet's own defaults.

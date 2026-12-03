@@ -261,12 +261,35 @@ follow = true
 EOF
     # Backend tuning. Emitted only when set, so cubestord's own defaults stay in
     # charge otherwise; anything written here must come from .one-click.env.
-    local key var
+    # reclaim-low/high accept a size suffix in the env (10G, 100G) because that
+    # matches CUBE_CUBESTOR_LOCAL_QUOTA, but cubestord only reads bare MiB, so
+    # they are normalised here instead of at every call site.
+    local key var value parsed status
     for key in reclaim reclaim-low reclaim-high reclaim-interval \
                shared-fallback-low shared-fallback-high \
                shared-cache shared-cache-max-io; do
       var="CUBE_CUBESTOR_$(tr 'a-z-' 'A-Z_' <<<"${key}")"
-      [[ -n "${!var:-}" ]] && printf '%s = %s\n' "${key}" "${!var}"
+      value="${!var:-}"
+      [[ -n "${value}" ]] || continue
+      case "${key}" in
+        reclaim-low|reclaim-high)
+          # Keep the original text for the error: a failing command substitution
+          # would otherwise replace it with empty output before the message.
+          # `||` is required so `set -e` does not abort on the parser's
+          # non-zero "disabled" / "invalid" statuses before we can branch.
+          status=0
+          parsed="$(cubestor_quota_parse_mib "${value}")" || status=$?
+          if [[ "${status}" -eq 0 ]]; then
+            value="${parsed}"
+          elif [[ "${value}" == "0" ]]; then
+            value=0
+          else
+            rm -f "${tmp}"
+            die "${var}='${value}' is not a size (use e.g. 10G or 10240)"
+          fi
+          ;;
+      esac
+      printf '%s = %s\n' "${key}" "${value}"
     done
     if [[ -n "${CUBE_CUBESTOR_SYNC_IOPS:-}" || -n "${CUBE_CUBESTOR_SYNC_BANDWIDTH:-}" ]]; then
       printf '\n[cli]\n'
