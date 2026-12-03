@@ -46,6 +46,11 @@ CUBESTORD_PIDFILE="/run/cubestord.pid"
 # (nbd/nvme on loopback TCP), control-socket, local-dir and shared-dir, so
 # Cubelet's CLI invocations only run generic top-level commands.
 CUBESTOR_CONF="${CUBE_CUBESTOR_CONFIG_PATH:-/usr/local/services/cubetoolbox/Cubelet/config/cubestor.conf}"
+# cubestord's log target. /data/log/cubestor keeps it beside the other
+# components' business logs instead of alone in /var/log, so operators have one
+# log root to look in. scripts/logrotate/cubesandbox rotates this exact path;
+# if it moves, the policy must move with it.
+CUBESTOR_LOG_FILE="/data/log/cubestor/cubestord.log"
 READ_OPTS=""
 [[ " ${EXTRA_OPTS} " == *" --prefetch"* ]] || READ_OPTS+=" --prefetch 16"
 [[ " ${EXTRA_OPTS} " == *" --max-fuse-io"* ]] || READ_OPTS+=" --max-fuse-io 1M"
@@ -221,7 +226,7 @@ write_cubestor_conf() {
 threads = ${CUBE_CUBESTOR_THREADS:-16}
 pidfile = /run/cubestord.pid
 log-level = ${CUBE_CUBESTOR_LOG_LEVEL:-info}
-log-file = /var/log/cubestord.log
+log-file = ${CUBESTOR_LOG_FILE}
 stats-file = /run/cubestord.stats
 control-socket = ${CONTROL_SOCKET}
 
@@ -320,6 +325,10 @@ do_start() {
       ;;
   esac
   mkdir -p "${LOCAL_DIR}" "${MOUNT_PATH}" "${CACHE_DIR}"
+  # cubestord opens log-file with create(true) but does not create parents, and
+  # an upgrade that only re-runs this script may predate the installer's
+  # /data/log/cubestor entry.
+  mkdir -p "$(dirname "${CUBESTOR_LOG_FILE}")"
   [[ "${CONTROL_SOCKET}" == /* ]] && mkdir -p "$(dirname "${CONTROL_SOCKET}")"
   [[ "$(findmnt -rn -T "${LOCAL_DIR}" -o FSTYPE)" == "xfs" ]] \
     || die "${LOCAL_DIR} must be backed by XFS"

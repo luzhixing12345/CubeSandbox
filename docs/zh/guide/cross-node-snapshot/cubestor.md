@@ -383,7 +383,7 @@ sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh unmount
 
 ```bash
 journalctl -u cube-sandbox-cubestor.service -n 200 --no-pager
-tail -n 100 /var/log/cubestord.log
+tail -n 100 /data/log/cubestor/cubestord.log
 docker logs cube-sandbox-cubestor-jfs
 docker logs cube-sandbox-cubestor-redis
 ```

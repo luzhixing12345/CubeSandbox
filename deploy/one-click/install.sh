@@ -2439,6 +2439,7 @@ mkdir -p \
   /data/log/Cubelet \
   /data/log/CubeShim \
   /data/log/CubeVmm \
+  /data/log/cubestor \
   /data/log/rcow \
   /data/cube-shim/disks \
   /data/snapshot_pack/disks \

@@ -16,7 +16,7 @@ assert_contains() { grep -Fq "$2" "$1" || fail "$1 missing: $2"; }
 assert_not_contains() { if grep -Fq "$2" "$1"; then fail "$1 unexpectedly contains: $2"; fi; }
 
 assert_file "${POLICY}"
-assert_contains "${POLICY}" "/data/log/CubeVmm/vmm.log /data/log/CubeShim/*.log"
+assert_contains "${POLICY}" "/data/log/CubeVmm/vmm.log /data/log/CubeShim/*.log /data/log/cubestor/cubestord.log"
 assert_contains "${POLICY}" "su root root"
 assert_contains "${POLICY}" "hourly"
 assert_contains "${POLICY}" "rotate 24"

@@ -38,6 +38,8 @@ setup() {
   LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR}"
   MOUNT_PATH="${CUBE_CUBESTOR_REMOTE_DIR}"
   CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET}"
+  # Top-level constant in mount.sh; the generated conf's log-file line reads it.
+  CUBESTOR_LOG_FILE=/data/log/cubestor/cubestord.log
   FRONTEND_TYPE=nvme
   NVME_PORT=4420
   NVME_IO_QUEUES=4
