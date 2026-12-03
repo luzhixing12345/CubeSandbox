@@ -26,7 +26,16 @@ import (
 const (
 	defaultCubestorCLIPath    = "cubestorcli"
 	defaultCubestorSocketPath = "/run/cubestord.ctl"
-	defaultCubestorTimeout    = 30 * time.Second
+	// defaultCubestorTimeout bounds a single cubestorcli call. Metadata
+	// operations (create/clone/attach/info) are local and finish in
+	// milliseconds, so a tight bound surfaces a wedged cubestord quickly.
+	defaultCubestorTimeout = 30 * time.Second
+	// defaultCubestorSyncTimeout bounds merges into the shared image. `sync`
+	// copies the local overlay's written pages into JuiceFS and waits for the
+	// object store to accept them, which scales with the volume's dirty data and
+	// the object-storage bandwidth -- minutes, not seconds. Sharing the 30s
+	// default would abort healthy publishes and leave remote_status stuck.
+	defaultCubestorSyncTimeout = 5 * time.Minute
 )
 
 var (
@@ -72,7 +81,11 @@ type HybridStore struct {
 	localDir        string
 	sharedDir       string
 	timeout         time.Duration
-	run             cubestorCommandRunner
+	// syncTimeout bounds `sync` (the merge into the shared image) separately
+	// from timeout: publishing copies dirty pages to object storage and takes
+	// minutes, while metadata commands must fail fast.
+	syncTimeout time.Duration
+	run         cubestorCommandRunner
 
 	devMu        sync.Mutex
 	ownedDevice  map[string]string
@@ -204,6 +217,10 @@ func newCubestorStore(cfg *Config) (*HybridStore, error) {
 	if h.CommandTimeoutMS > 0 {
 		timeout = time.Duration(h.CommandTimeoutMS) * time.Millisecond
 	}
+	syncTimeout := defaultCubestorSyncTimeout
+	if h.SyncTimeoutMS > 0 {
+		syncTimeout = time.Duration(h.SyncTimeoutMS) * time.Millisecond
+	}
 	return &HybridStore{
 		cubestorCLIPath: resolved,
 		configPath:      configPath,
@@ -211,6 +228,7 @@ func newCubestorStore(cfg *Config) (*HybridStore, error) {
 		localDir:        filepath.Clean(localDir),
 		sharedDir:       filepath.Clean(sharedDir),
 		timeout:         timeout,
+		syncTimeout:     syncTimeout,
 		run:             runCubestorCommand,
 		ownedDevice:     make(map[string]string),
 	}, nil
@@ -224,14 +242,24 @@ func (s *HybridStore) Name() string {
 	return cow.NameCubestor
 }
 
+// commandTimeout picks the bound for one cubestorcli invocation. `sync` merges
+// the local overlay into the shared image and is bounded by syncTimeout; every
+// other verb is a local metadata operation bounded by timeout.
+func (s *HybridStore) commandTimeout(args []string) time.Duration {
+	if len(args) > 0 && args[0] == "sync" {
+		return s.syncTimeout
+	}
+	return s.timeout
+}
+
 func (s *HybridStore) command(ctx context.Context, args ...string) ([]byte, error) {
 	if s == nil || s.run == nil {
 		return nil, ErrCubestorNotReady
 	}
 	runCtx := ctx
 	cancel := func() {}
-	if s.timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, s.timeout)
+	if limit := s.commandTimeout(args); limit > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, limit)
 	}
 	defer cancel()
 	// cubestorcli and cubestord share one config file: it carries the socket

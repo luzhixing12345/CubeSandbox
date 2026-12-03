@@ -9,7 +9,12 @@ RequiresMountsFor=/data/cubelet
 
 [Service]
 Type=exec
-LimitNOFILE=524288
+# Soft limit stays at the historical 524288 so existing nodes keep the same
+# starting point; the hard limit is left at the kernel ceiling (fs.nr_open) so
+# the entrypoint can raise only the soft limit to CUBE_CUBESTOR_MAX_OPEN_FILES
+# without CAP_SYS_RESOURCE. systemd does not expand ${VAR} here, which is why
+# the effective value is applied from cubestor-mount.sh instead of this file.
+LimitNOFILE=524288:infinity
 EnvironmentFile=-/usr/local/services/cubetoolbox/.one-click.env
 ExecStart=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cubestor-mount.sh start
 # Readiness gate: cubestord's control endpoint (Unix socket or loopback TCP)

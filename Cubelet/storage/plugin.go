@@ -154,6 +154,11 @@ type CowCubestorUserConfig struct {
 	LocalDir         string `toml:"local_dir"`
 	SharedDir        string `toml:"shared_dir"`
 	CommandTimeoutMS uint64 `toml:"command_timeout_ms"`
+	// SyncTimeoutMS overrides the bound for `cubestorcli sync` alone, which
+	// merges the local overlay into the shared image. Zero uses the 5 minute
+	// default; a non-zero value replaces it (raising or lowering it) without
+	// touching CommandTimeoutMS.
+	SyncTimeoutMS uint64 `toml:"sync_timeout_ms"`
 }
 
 // CowJFSUserConfig is the operator-facing `[cow.jfs]` block. backend=jfs

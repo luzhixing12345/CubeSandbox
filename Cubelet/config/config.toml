@@ -196,7 +196,14 @@ dynamic_config_path = "/usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.
     # existing cow.jfs backend and must itself be a JuiceFS mount rather than
     # an ordinary directory on the local data disk.
     shared_dir = ""
+    # Bound for metadata commands (create/clone/attach/info/...). They are local
+    # and finish in milliseconds, so a tight bound surfaces a wedged cubestord
+    # quickly instead of hanging the request.
     command_timeout_ms = 30000
+    # Bound for `sync` alone: it merges the local overlay into the shared image
+    # and waits for object storage, so it scales with dirty data and bandwidth
+    # rather than staying in the millisecond range.
+    sync_timeout_ms = 300000
 
     # Only needed when switching back to the legacy ext4 / raw / reflink-pool
     # backend: change storage_backend to the corresponding value (e.g. "ext4")

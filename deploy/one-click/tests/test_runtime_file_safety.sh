@@ -1252,6 +1252,48 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3_BUCKET'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_S3LVOL_BUCKET'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/minio-postcheck.sh" 'CUBE_OPS_S3_BUCKET'
+  # The local layer is capped with an XFS project quota (default 20G). Keep the
+  # env default, the apply call on every service start, and the failure checks
+  # wired together: dropping any one of them silently removes the cap.
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_QUOTA=100G'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-100G}"'
+  assert_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA"'
+  assert_contains "${install_sh}" 'check_cubestor_quota_preflight'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'cubestor_quota_apply "${LOCAL_DIR}"'
+  assert_contains "${ONE_CLICK_DIR}/scripts/cubestor/check.sh" 'cubestor_quota_describe'
+  # prjquota cannot be turned on by remounting, so the helper must probe the
+  # quota state instead of assuming success, and the documented fstab hint must
+  # name prjquota explicitly.
+  assert_contains "${ONE_CLICK_DIR}/scripts/common/cubestor_quota.sh" "state -p"
+  assert_contains "${ONE_CLICK_DIR}/scripts/common/cubestor_quota.sh" "prjquota"
+  # Descriptor limit: systemd does not expand ${VAR} in unit files, so the unit
+  # must leave the hard limit at the kernel ceiling and the entrypoint raises
+  # only the soft limit from the env. Dropping either half silently caps the knob.
+  assert_contains "${ONE_CLICK_DIR}/systemd/cube-sandbox-cubestor.service" 'LimitNOFILE=524288:infinity'
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'apply_nofile_limit'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_MAX_OPEN_FILES'
+  assert_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_MAX_OPEN_FILES"'
+  # Reclaim defaults to level 2 (level 1 only drops orphans, so a busy node grows
+  # until the disk fills) with the documented 10G/50G free-space watermarks.
+  # These are one-click env defaults only: cubestor-mount.sh writes them into
+  # cubestor.conf on each start, so cubestord's own default (level 1) stays
+  # untouched for hand-run deployments.
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM=2'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_LOW=10240'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_RECLAIM_HIGH=51200'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_RECLAIM="${CUBE_CUBESTOR_RECLAIM:-2}"'
+  # The env -> cubestor.conf bridge is what makes those values effective.
+  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'for key in reclaim reclaim-low reclaim-high'
+  # Cubelet bounds metadata calls tightly and `sync` separately: sharing one
+  # value either aborts healthy publishes or hides a wedged cubestord.
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_SYNC_TIMEOUT_MS="${CUBE_CUBESTOR_SYNC_TIMEOUT_MS:-300000}"'
+  assert_contains "${cubelet_start}" 'CUBE_CUBESTOR_SYNC_TIMEOUT_MS'
+  assert_contains "${cubelet_config}" 'sync_timeout_ms'
+  assert_contains "${ONE_CLICK_DIR}/../../Cubelet/config/config.toml" 'sync_timeout_ms = 300000'
+  assert_contains "${ONE_CLICK_DIR}/../../Cubelet/config/config.toml" 'command_timeout_ms = 30000'
+  # The helper ships with scripts/common, which the bundle already copies; a
+  # dedicated copy step would drift from that single source.
+  assert_contains "${bundle}" 'copy_dir_contents "${SCRIPT_DIR}/scripts/common" "${PACKAGE_ROOT}/scripts/common"'
 }
 
 test_render_template_replaces_empty_directory

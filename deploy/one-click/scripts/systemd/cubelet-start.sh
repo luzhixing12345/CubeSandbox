@@ -38,7 +38,9 @@ write_cubelet_cubestor_config \
   "${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}" \
   "${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}" \
   "${ONE_CLICK_ENABLE_CUBESTOR:-0}" \
-  "${CUBE_CUBESTOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}"
+  "${CUBE_CUBESTOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}" \
+  "${CUBE_CUBESTOR_COMMAND_TIMEOUT_MS:-}" \
+  "${CUBE_CUBESTOR_SYNC_TIMEOUT_MS:-}"
 mkdir -p \
   "${TOOLBOX_ROOT}/cube-vs/network" \
   "${TOOLBOX_ROOT}/cube-snapshot" \

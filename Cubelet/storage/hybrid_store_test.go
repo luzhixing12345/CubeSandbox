@@ -646,6 +646,43 @@ func TestNewCubestorStoreDefaultsToLocalAndMountedShared(t *testing.T) {
 	}
 }
 
+// TestCubestorSyncUsesItsOwnTimeout pins the split between the metadata
+// timeout and the publish timeout: `sync` merges into the shared image and must
+// not be bounded by the short metadata bound that surfaces a wedged cubestord.
+func TestCubestorSyncUsesItsOwnTimeout(t *testing.T) {
+	store, _ := newFakeCubestorStore(t)
+	store.syncTimeout = 7 * time.Minute
+
+	if got := store.commandTimeout([]string{"sync", "--name", "x"}); got != 7*time.Minute {
+		t.Fatalf("sync timeout=%v, want %v", got, 7*time.Minute)
+	}
+	// Every other verb keeps the metadata bound.
+	for _, args := range [][]string{
+		{"create", "--size", "4096"},
+		{"attach", "--name", "x"},
+		{"info", "--name", "x"},
+		{},
+	} {
+		if got := store.commandTimeout(args); got != store.timeout {
+			t.Fatalf("%v timeout=%v, want %v", args, got, store.timeout)
+		}
+	}
+}
+
+// TestCubestorTimeoutDefaults asserts the shipped defaults: a tight bound for
+// metadata commands, a minutes-scale bound for publishes.
+func TestCubestorTimeoutDefaults(t *testing.T) {
+	if defaultCubestorTimeout != 30*time.Second {
+		t.Fatalf("defaultCubestorTimeout=%v, want 30s", defaultCubestorTimeout)
+	}
+	if defaultCubestorSyncTimeout != 5*time.Minute {
+		t.Fatalf("defaultCubestorSyncTimeout=%v, want 5m", defaultCubestorSyncTimeout)
+	}
+	if defaultCubestorSyncTimeout <= defaultCubestorTimeout {
+		t.Fatal("sync timeout must exceed the metadata timeout")
+	}
+}
+
 func TestStoreForBackendCubestor(t *testing.T) {
 	store, _ := newFakeCubestorStore(t)
 	previous := localStorage

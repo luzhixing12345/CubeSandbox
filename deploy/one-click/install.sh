@@ -1149,6 +1149,33 @@ check_cubelet_fs_preflight() {
   fi
 }
 
+# Cubestor caps its local layer with an XFS project quota, which only exists if
+# the data disk was mounted with prjquota. This cannot be fixed by remounting,
+# so warn during install instead of letting the quota silently go missing at
+# first service start. Not fatal: Cubestor still works, just without the cap.
+check_cubestor_quota_preflight() {
+  local quota_spec="${CUBE_CUBESTOR_LOCAL_QUOTA:-}"
+  local local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+  local quota_mib mountpoint
+
+  [[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]] || return 0
+  quota_mib="$(cubestor_quota_parse_mib "${quota_spec}")" || return 0
+
+  mountpoint="$(cubestor_quota_mountpoint "${local_dir}")" || true
+  [[ -n "${mountpoint}" ]] || return 0
+  [[ "$(cubestor_quota_state "${mountpoint}")" == "on" ]] && return 0
+  # A bind-mounted subdirectory reports its own TARGET; the mount options live on
+  # the backing mount, so resolve that one before printing the hint.
+  local backing
+  backing="$(findmnt -rn -T "${mountpoint}" -o SOURCE 2>/dev/null | head -1)"
+  warn "Cubestor local quota (${quota_spec} -> ${quota_mib}MiB) cannot be enforced: ${mountpoint} is not mounted with prjquota.
+
+  Without it ${local_dir} shares the whole ${backing:-data} filesystem with Cubelet, the JuiceFS cache and CubeS3lvol.
+  To enable the cap: add 'prjquota' to the mount options of ${backing:-that filesystem} in /etc/fstab
+  (e.g. '${backing:-/dev/<data-disk>} <mountpoint> xfs defaults,noatime,prjquota 0 2'), remount it,
+  then restart cube-sandbox-cubestor.service. Set CUBE_CUBESTOR_LOCAL_QUOTA=0 to silence this warning."
+}
+
 check_cgroup_cpu_preflight() {
   local cgroot="/sys/fs/cgroup"
   local fstype
@@ -1885,6 +1912,7 @@ check_bpf_fs_preflight
 check_glibc_preflight
 check_compute_control_plane_preflight
 warn_compute_s3_missing
+check_cubestor_quota_preflight
 
 CUBE_SANDBOX_NODE_IP="$(detect_node_ip)"
 export CUBE_SANDBOX_NODE_IP
@@ -2073,19 +2101,43 @@ CUBE_CUBESTOR_JFS_IMAGE="${CUBE_CUBESTOR_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
 CUBE_CUBESTOR_JFS_CONTAINER_NAME="${CUBE_CUBESTOR_JFS_CONTAINER_NAME:-cube-sandbox-cubestor-jfs}"
 CUBE_CUBESTOR_REMOTE_DIR="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 CUBE_CUBESTOR_LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
+# Local-layer cap enforced with an XFS project quota (see scripts/common/
+# cubestor_quota.sh). Kept as a size string because 20G/20480M/20GiB are all
+# accepted and normalised at apply time.
+CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-100G}"
+CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID="${CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID:-4242}"
+# Empty means "keep the unit's LimitNOFILE=524288:infinity default", so an unset
+# value never tightens the limit an operator already relies on.
+CUBE_CUBESTOR_MAX_OPEN_FILES="${CUBE_CUBESTOR_MAX_OPEN_FILES:-}"
 CUBE_CUBESTOR_CACHE_DIR="${CUBE_CUBESTOR_CACHE_DIR:-/data/cubelet/cubestor-jfs-cache}"
 CUBE_CUBESTOR_CACHE_SIZE_MB="${CUBE_CUBESTOR_CACHE_SIZE_MB:-102400}"
 CUBE_CUBESTOR_MOUNT_OPTS="${CUBE_CUBESTOR_MOUNT_OPTS:---writeback=false}"
-CUBE_CUBESTOR_FRONTEND="${CUBE_CUBESTOR_FRONTEND:-nbd}"
+CUBE_CUBESTOR_FRONTEND="${CUBE_CUBESTOR_FRONTEND:-nvme}"
 case "${CUBE_CUBESTOR_FRONTEND}" in
   nbd|nvme) ;;
   *) die "CUBE_CUBESTOR_FRONTEND must be nbd or nvme (got: '${CUBE_CUBESTOR_FRONTEND}')" ;;
 esac
-CUBE_CUBESTOR_SOCKET_PATH="${CUBE_CUBESTOR_SOCKET_PATH:-/run/cubestor.sock}"
 CUBE_CUBESTOR_NVME_IO_QUEUES="${CUBE_CUBESTOR_NVME_IO_QUEUES:-4}"
+CUBE_CUBESTOR_NVME_PORT="${CUBE_CUBESTOR_NVME_PORT:-4420}"
+CUBE_CUBESTOR_NBD_PORT="${CUBE_CUBESTOR_NBD_PORT:-10809}"
+CUBE_CUBESTOR_THREADS="${CUBE_CUBESTOR_THREADS:-16}"
+CUBE_CUBESTOR_LOG_LEVEL="${CUBE_CUBESTOR_LOG_LEVEL:-info}"
 CUBE_CUBESTOR_CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
 CUBE_CUBESTOR_CUBESTORCLI_PATH="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 CUBE_CUBESTOR_CUBESTORD_PATH="${CUBE_CUBESTOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
+CUBE_CUBESTOR_NBDS_MAX="${CUBE_CUBESTOR_NBDS_MAX:-1000}"
+CUBE_CUBESTOR_NBD_MAX_PART="${CUBE_CUBESTOR_NBD_MAX_PART:-15}"
+# Reclaim defaults to level 2 so a busy node evicts synced local copies once
+# free space drops below RECLAIM_LOW instead of growing until the disk fills.
+# The watermarks are MiB of free space inside the local quota.
+CUBE_CUBESTOR_RECLAIM="${CUBE_CUBESTOR_RECLAIM:-2}"
+CUBE_CUBESTOR_RECLAIM_LOW="${CUBE_CUBESTOR_RECLAIM_LOW:-10240}"
+CUBE_CUBESTOR_RECLAIM_HIGH="${CUBE_CUBESTOR_RECLAIM_HIGH:-51200}"
+CUBE_CUBESTOR_RECLAIM_INTERVAL="${CUBE_CUBESTOR_RECLAIM_INTERVAL:-60}"
+# Cubelet-side CLI bounds: metadata commands finish fast, `sync` merges into the
+# shared image and needs minutes. Empty leaves Cubelet's own defaults.
+CUBE_CUBESTOR_COMMAND_TIMEOUT_MS="${CUBE_CUBESTOR_COMMAND_TIMEOUT_MS:-30000}"
+CUBE_CUBESTOR_SYNC_TIMEOUT_MS="${CUBE_CUBESTOR_SYNC_TIMEOUT_MS:-300000}"
 CUBE_CUBESTOR_CONFIG_PATH="${CUBE_CUBESTOR_CONFIG_PATH:-${INSTALL_PREFIX}/Cubelet/config/cubestor.conf}"
 CUBE_CUBESTOR_BLOCK_SIZE="${CUBE_CUBESTOR_BLOCK_SIZE:-1M}"
 CUBE_CUBESTOR_COMPRESS="${CUBE_CUBESTOR_COMPRESS:-lz4}"
@@ -2607,14 +2659,29 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_IMAGE" "${CUBE_CUBESTOR_J
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_CONTAINER_NAME" "${CUBE_CUBESTOR_JFS_CONTAINER_NAME}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_REMOTE_DIR" "${CUBE_CUBESTOR_REMOTE_DIR}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_DIR" "${CUBE_CUBESTOR_LOCAL_DIR}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA" "${CUBE_CUBESTOR_LOCAL_QUOTA}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID" "${CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_MAX_OPEN_FILES" "${CUBE_CUBESTOR_MAX_OPEN_FILES}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_RECLAIM" "${CUBE_CUBESTOR_RECLAIM}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_RECLAIM_LOW" "${CUBE_CUBESTOR_RECLAIM_LOW}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_RECLAIM_HIGH" "${CUBE_CUBESTOR_RECLAIM_HIGH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_RECLAIM_INTERVAL" "${CUBE_CUBESTOR_RECLAIM_INTERVAL}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_COMMAND_TIMEOUT_MS" "${CUBE_CUBESTOR_COMMAND_TIMEOUT_MS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_SYNC_TIMEOUT_MS" "${CUBE_CUBESTOR_SYNC_TIMEOUT_MS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CACHE_DIR" "${CUBE_CUBESTOR_CACHE_DIR}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CACHE_SIZE_MB" "${CUBE_CUBESTOR_CACHE_SIZE_MB}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_MOUNT_OPTS" "${CUBE_CUBESTOR_MOUNT_OPTS}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_FRONTEND" "${CUBE_CUBESTOR_FRONTEND}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NVME_IO_QUEUES" "${CUBE_CUBESTOR_NVME_IO_QUEUES}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NVME_PORT" "${CUBE_CUBESTOR_NVME_PORT}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBD_PORT" "${CUBE_CUBESTOR_NBD_PORT}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS" "${CUBE_CUBESTOR_THREADS}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOG_LEVEL" "${CUBE_CUBESTOR_LOG_LEVEL}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONTROL_SOCKET" "${CUBE_CUBESTOR_CONTROL_SOCKET}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORCLI_PATH" "${CUBE_CUBESTOR_CUBESTORCLI_PATH}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_PATH" "${CUBE_CUBESTOR_CUBESTORD_PATH}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBDS_MAX" "${CUBE_CUBESTOR_NBDS_MAX}"
+upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBD_MAX_PART" "${CUBE_CUBESTOR_NBD_MAX_PART}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONFIG_PATH" "${CUBE_CUBESTOR_CONFIG_PATH}"
 remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBDKIT_PATH"
 remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTOR_PLUGIN_PATH"
