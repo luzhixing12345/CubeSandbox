@@ -45,8 +45,9 @@ var (
 	// cleanup stages above so the force-delete ordering can be tested without a
 	// live node cache (isTemplateInUse short-circuits to false when no healthy
 	// node is registered, which would mask the in-use guard entirely).
-	runInUseCheck     = isTemplateInUse
-	runFailActiveWork = failActiveTemplateWork
+	runInUseCheck        = isTemplateInUse
+	runFailActiveWork    = failActiveTemplateWork
+	cubestorCleanupNodes = healthyTemplateNodes
 )
 
 // templateCleanupLocator identifies a single cubelet that may hold artifacts
@@ -214,7 +215,11 @@ func deleteTemplateWithTargets(ctx context.Context, templateID string, targets *
 			return err
 		}
 	}
-	if err := runReplicaCleanup(ctx, templateID, targets.Locators, backend); err != nil {
+	locators := targets.Locators
+	if constants.IsCubestorBackend(backend) {
+		locators = appendCubestorHealthyCleanupLocators(locators, targets.InstanceType)
+	}
+	if err := runReplicaCleanup(ctx, templateID, locators, backend); err != nil {
 		return err
 	}
 	if err := runArtifactCleanup(ctx, templateID, targets); err != nil {
@@ -362,6 +367,56 @@ func (t *templateCleanupTargets) addLocator(locator templateCleanupLocator) {
 		}
 	}
 	t.Locators = append(t.Locators, locator)
+}
+
+// appendCubestorHealthyCleanupLocators expands cubestor template/snapshot
+// cleanup targets to every healthy node for instanceType (deduplicated by
+// node ID or IP) so non-origin nodes that cross-node attached a cubestor
+// object also detach their NBD/NVMe device and drop their local overlay.
+func appendCubestorHealthyCleanupLocators(locators []templateCleanupLocator, instanceType string) []templateCleanupLocator {
+	out := make([]templateCleanupLocator, len(locators))
+	copy(out, locators)
+	seenNodeID := make(map[string]struct{}, len(out))
+	seenNodeIP := make(map[string]struct{}, len(out))
+	for _, loc := range out {
+		if id := strings.TrimSpace(loc.NodeID); id != "" {
+			seenNodeID[id] = struct{}{}
+		}
+		if ip := strings.TrimSpace(loc.NodeIP); ip != "" {
+			seenNodeIP[ip] = struct{}{}
+		}
+	}
+	for _, n := range cubestorCleanupNodes(instanceType) {
+		if n == nil {
+			continue
+		}
+		nodeID := strings.TrimSpace(n.ID())
+		nodeIP := strings.TrimSpace(n.HostIP())
+		if nodeID == "" && nodeIP == "" {
+			continue
+		}
+		if nodeID != "" {
+			if _, ok := seenNodeID[nodeID]; ok {
+				continue
+			}
+		}
+		if nodeIP != "" {
+			if _, ok := seenNodeIP[nodeIP]; ok {
+				continue
+			}
+		}
+		if nodeID != "" {
+			seenNodeID[nodeID] = struct{}{}
+		}
+		if nodeIP != "" {
+			seenNodeIP[nodeIP] = struct{}{}
+		}
+		out = append(out, templateCleanupLocator{
+			NodeID: nodeID,
+			NodeIP: nodeIP,
+		})
+	}
+	return out
 }
 
 func (t *templateCleanupTargets) hasCleanupState() bool {

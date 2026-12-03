@@ -149,6 +149,17 @@ func (k *keyedMutex) acquire(name string, shared bool) func() {
 
 var _ cow.Store = (*HybridStore)(nil)
 
+// CubestorConfigured reports whether this node has the cubestor backend enabled.
+func CubestorConfigured() bool {
+	if localStorage == nil {
+		return false
+	}
+	if localStorage.cubestorManager != nil {
+		return true
+	}
+	return localStorage.config != nil && localStorage.config.Cow.Cubestor.Enable
+}
+
 func newCubestorStore(cfg *Config) (*HybridStore, error) {
 	if cfg == nil || !cfg.Cow.Cubestor.Enable {
 		return nil, ErrCubestorNotConfigured

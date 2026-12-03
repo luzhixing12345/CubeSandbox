@@ -1519,16 +1519,18 @@ func snapshotDeleteLocators(targets *templateCleanupTargets) ([]templateCleanupL
 			NodeIP: replica.NodeIP,
 		})
 	}
-	if len(locators) > 0 {
-		return locators, nil
-	}
-	for _, locator := range targets.Locators {
-		if strings.TrimSpace(locator.NodeID) != "" || strings.TrimSpace(locator.NodeIP) != "" {
-			locators = append(locators, templateCleanupLocator{
-				NodeID: locator.NodeID,
-				NodeIP: locator.NodeIP,
-			})
+	if len(locators) == 0 {
+		for _, locator := range targets.Locators {
+			if strings.TrimSpace(locator.NodeID) != "" || strings.TrimSpace(locator.NodeIP) != "" {
+				locators = append(locators, templateCleanupLocator{
+					NodeID: locator.NodeID,
+					NodeIP: locator.NodeIP,
+				})
+			}
 		}
+	}
+	if constants.IsCubestorBackend(cleanupBackendFromTargets(targets)) {
+		locators = appendCubestorHealthyCleanupLocators(locators, targets.InstanceType)
 	}
 	return locators, nil
 }

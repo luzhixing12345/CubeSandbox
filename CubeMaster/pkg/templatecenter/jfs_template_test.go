@@ -225,3 +225,42 @@ func TestDeleteJFSTemplateCleansUpOwningLocatorOnly(t *testing.T) {
 		t.Fatalf("jfs cleanup locators = %+v, want only the owning locator", got)
 	}
 }
+
+func TestDeleteCubestorTemplateCleansUpEveryHealthyNode(t *testing.T) {
+	origReplicaCleanup, origArtifactCleanup := runReplicaCleanup, runArtifactCleanup
+	origMetadataCleanup, origJobCleanup := runMetadataCleanup, runTemplateJobCleanup
+	origInUse, origNodes := runInUseCheck, cubestorCleanupNodes
+	t.Cleanup(func() {
+		runReplicaCleanup, runArtifactCleanup = origReplicaCleanup, origArtifactCleanup
+		runMetadataCleanup, runTemplateJobCleanup = origMetadataCleanup, origJobCleanup
+		runInUseCheck, cubestorCleanupNodes = origInUse, origNodes
+	})
+	noop := func(context.Context, string) error { return nil }
+	runArtifactCleanup = func(context.Context, string, *templateCleanupTargets) error { return nil }
+	runMetadataCleanup, runTemplateJobCleanup = noop, noop
+	runInUseCheck = func(context.Context, string, string) (bool, error) { return false, nil }
+	cubestorCleanupNodes = func(string) []*node.Node {
+		return []*node.Node{
+			testNode("a", "10.0.0.1"),
+			testNode("b", "10.0.0.2"),
+			testNode("c", "10.0.0.3"),
+		}
+	}
+
+	var got []templateCleanupLocator
+	runReplicaCleanup = func(_ context.Context, _ string, locators []templateCleanupLocator, _ string) error {
+		got = locators
+		return nil
+	}
+	err := deleteTemplateWithTargets(context.Background(), "tpl-cubestor", &templateCleanupTargets{
+		InstanceType: cubeboxv1.InstanceType_cubebox.String(),
+		Definition:   &models.TemplateDefinition{TemplateID: "tpl-cubestor", Status: StatusReady, StorageBackend: "cubestor"},
+		Locators:     []templateCleanupLocator{{NodeID: "a", NodeIP: "10.0.0.1"}},
+	}, DeleteTemplateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []templateCleanupLocator{
+		{NodeID: "a", NodeIP: "10.0.0.1"},
+		{NodeID: "b", NodeIP: "10.0.0.2"},
+		{NodeID: "c", NodeIP: "10.0.0.3"},
+	}, got)
+}

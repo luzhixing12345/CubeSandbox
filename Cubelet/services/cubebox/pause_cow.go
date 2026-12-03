@@ -1235,12 +1235,12 @@ func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend,
 	}()
 }
 
-// bestEffortDetachSnapshotMemory detaches a cubestor pause snapshot's memory
-// block device on this node once no remaining live sandbox references snapID.
-// Base templates and runtime snapshots stay attached for warm reuse; pause
-// snapshots moved to another node via cross-node Resume are detached here
-// without deleting their local/shared image files so NBD/NVMe slots and
-// cubestord FDs are released cleanly on the origin node.
+// bestEffortDetachSnapshotMemory detaches a cubestor snapshot's memory block
+// device on this node once no remaining live sandbox references snapID.
+// Base templates stay attached for warm reuse; runtime and pause snapshots are
+// detached without deleting their local/shared image files so NBD/NVMe slots
+// and cubestord FDs are released cleanly on Destroy, Rollback, and cross-node
+// Resume tombstone cleanup.
 func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, snapID, excludeSandboxID string) {
 	snapID = strings.TrimSpace(snapID)
 	if snapID == "" {

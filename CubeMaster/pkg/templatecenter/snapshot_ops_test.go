@@ -16,6 +16,7 @@ import (
 	"github.com/agiledragon/gomonkey/v2"
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/base/constants"
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/base/db/models"
+	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/base/node"
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/cubelet"
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/remotestatus"
 	"github.com/tencentcloud/CubeSandbox/CubeMaster/pkg/service/sandbox"
@@ -929,6 +930,59 @@ func TestSnapshotDeleteLocatorsFallsBackToCallerProvidedLocators(t *testing.T) {
 	}
 	// v5: locators carry only (NodeID, NodeIP); cubelet derives Objects /
 	// SnapshotPath from its local catalog.
+}
+
+func TestSnapshotDeleteLocatorsCubestorIncludesEveryHealthyNode(t *testing.T) {
+	origNodes := cubestorCleanupNodes
+	t.Cleanup(func() { cubestorCleanupNodes = origNodes })
+	cubestorCleanupNodes = func(string) []*node.Node {
+		return []*node.Node{
+			testNode("node-a", "10.0.0.1"),
+			testNode("node-b", "10.0.0.2"),
+			testNode("node-c", "10.0.0.3"),
+		}
+	}
+
+	locators, err := snapshotDeleteLocators(&templateCleanupTargets{
+		InstanceType: cubeboxv1.InstanceType_cubebox.String(),
+		Snapshot: &models.SnapshotRecord{
+			SnapshotID:   "snap-cubestor",
+			Backend:      constants.SnapshotBackendCubestor,
+			OriginNodeID: "node-a",
+			OriginNodeIP: "10.0.0.1",
+		},
+		Replicas: []models.TemplateReplica{{
+			TemplateID: "snap-cubestor",
+			NodeID:     "node-a",
+			NodeIP:     "10.0.0.1",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("snapshotDeleteLocators returned error: %v", err)
+	}
+	if len(locators) != 3 || locators[0].NodeID != "node-a" || locators[1].NodeID != "node-b" || locators[2].NodeID != "node-c" {
+		t.Fatalf("cubestor snapshot locators = %+v, want node-a, node-b, node-c", locators)
+	}
+
+	// Non-cubestor backends still clean up only replica nodes.
+	xfsLocators, err := snapshotDeleteLocators(&templateCleanupTargets{
+		InstanceType: cubeboxv1.InstanceType_cubebox.String(),
+		Snapshot: &models.SnapshotRecord{
+			SnapshotID: "snap-xfs",
+			Backend:    constants.SnapshotBackendXFS,
+		},
+		Replicas: []models.TemplateReplica{{
+			TemplateID: "snap-xfs",
+			NodeID:     "node-a",
+			NodeIP:     "10.0.0.1",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("snapshotDeleteLocators(xfs) returned error: %v", err)
+	}
+	if len(xfsLocators) != 1 || xfsLocators[0].NodeID != "node-a" {
+		t.Fatalf("xfs snapshot locators = %+v, want only node-a", xfsLocators)
+	}
 }
 
 func TestValidateSnapshotMetricsRejectsMissingKeys(t *testing.T) {

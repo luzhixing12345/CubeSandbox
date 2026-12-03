@@ -970,6 +970,7 @@ var (
 	cleanupObjectsFor          = storage.CleanupObjectsFor
 	cleanupTemplateLocalDataFn = storage.CleanupTemplateLocalData
 	cleanupJFSConfigured       = storage.JFSConfigured
+	cleanupCubestorConfigured  = storage.CubestorConfigured
 )
 
 // cleanupTemplate removes a catalog package. honorLivePauseKeep is true for
@@ -1025,9 +1026,12 @@ func (s *service) cleanupTemplate(ctx context.Context, req *cubebox.CleanupTempl
 		return rsp, nil
 	}
 	defer releaseCleanup()
-	// Master asks every node to drop a shared jfs template, and a node
-	// without jfs never held one.
+	// Master asks every node to drop a shared jfs/cubestor package, and a node
+	// without that backend enabled never held one.
 	if entry == nil && backend == cow.BackendJFS && !cleanupJFSConfigured() {
+		return rsp, nil
+	}
+	if entry == nil && backend == cow.BackendCubestor && !cleanupCubestorConfigured() {
 		return rsp, nil
 	}
 	if shouldKeepLivePausePackage(honorLivePauseKeep, s.listCubeboxes(), rsp.TemplateID, catalogKindForKeep(entry)) {

@@ -151,6 +151,7 @@ func (s *service) RollbackSandbox(ctx context.Context, req *cubebox.RollbackSand
 		rsp.Ret.RetMsg = "sandbox is not running"
 		return rsp, nil
 	}
+	prevRestoreBaseID := cb.RestoreBaseID()
 
 	rootVolumeName, err := validateCommitSandboxTarget(cb)
 	if err != nil {
@@ -331,6 +332,9 @@ func (s *service) RollbackSandbox(ctx context.Context, req *cubebox.RollbackSand
 		stepLog.Warnf("rollback succeeded but failed to delete replaced sandbox volumes: %v", err)
 	} else {
 		rsp.OldRootfsDeleted = true
+	}
+	if prevRestoreBaseID != "" && prevRestoreBaseID != req.GetSnapshotID() {
+		s.bestEffortDetachSnapshotMemory(finalizeCtx, backend, prevRestoreBaseID, req.GetSandboxID())
 	}
 
 	stepLog.Infof("RollbackSandbox completed successfully: newRootfs=%s oldRootfs=%s oldDeleted=%t", rsp.RootfsVol, rsp.OldRootfsVol, rsp.OldRootfsDeleted)
