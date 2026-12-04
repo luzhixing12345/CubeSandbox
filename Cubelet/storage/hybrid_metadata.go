@@ -256,6 +256,35 @@ func RemoveCubestorSnapshotMetadata(id string) error {
 	return nil
 }
 
+// RemoveCubestorLocalPauseMetadata removes only the local pause-snapshot
+// metadata package on the producing node without touching the shared copy.
+// Used when a cross-node Resume drops the origin's PAUSED tombstone: the target
+// node owns shared package cleanup on the next Pause or Destroy, while the
+// origin would otherwise leak <work>/cubestor/packages/pause-snapshots/<id>.
+func RemoveCubestorLocalPauseMetadata(ctx context.Context, id string) error {
+	if err := pathutil.ValidateSafeID(id); err != nil {
+		return err
+	}
+	localDir := SnapshotHome(cow.BackendCubestor, SnapshotKindPause, id)
+	if !pathWithin(CubestorLocalStorageRoot(), localDir) {
+		return nil
+	}
+	if _, err := os.Stat(localDir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("%w: %s", err, localDir)
+	}
+	if err := WaitCubestorSnapshotPublish(ctx, id); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(localDir); err != nil {
+		return fmt.Errorf("%w: %s", err, localDir)
+	}
+	DeleteSnapshotCatalogFor(cow.BackendCubestor, id)
+	forgetCubestorSnapshotPublish(id)
+	return nil
+}
+
 // Persist the small local metadata files, including shim-written metadata.json,
 // before acknowledging a locally recoverable package. Symlinks are not followed.
 func syncCubestorMetadataTree(home string) error {

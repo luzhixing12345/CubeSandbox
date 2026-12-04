@@ -1216,13 +1216,18 @@ func buildPauseSnapshotCatalogEntry(
 	}
 }
 
-var deactivateSnapshotMemoryForFn = storage.DeactivateObjectFor
+var (
+	deactivateSnapshotMemoryForFn      = storage.DeactivateObjectFor
+	removeCubestorLocalPauseMetadataFn = storage.RemoveCubestorLocalPauseMetadata
+)
 
 const asyncDetachSnapshotMemoryTimeout = 30 * time.Second
 
-// detachPausedTombstoneMemoryAsync detaches the origin node's cubestor pause
-// snapshot memory device in the background after a cross-node Resume drops the
-// PAUSED tombstone, keeping the Resume RPC off the detach critical path.
+// detachPausedTombstoneMemoryAsync cleans up origin-only cubestor pause state
+// in the background after a cross-node Resume drops the PAUSED tombstone:
+// detaches the pause snapshot memory block device and removes the origin's
+// local metadata package copy (leaving the shared package intact for the
+// target node), keeping the Resume RPC off this critical path.
 func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend, snapID, excludeSandboxID string) {
 	if strings.TrimSpace(snapID) == "" {
 		return
@@ -1232,7 +1237,44 @@ func (s *service) detachPausedTombstoneMemoryAsync(ctx context.Context, backend,
 		detachCtx, cancel := context.WithTimeout(baseCtx, asyncDetachSnapshotMemoryTimeout)
 		defer cancel()
 		s.bestEffortDetachSnapshotMemory(detachCtx, backend, snapID, excludeSandboxID)
+		s.bestEffortRemoveCubestorLocalPauseMetadata(detachCtx, backend, snapID, excludeSandboxID)
 	}()
+}
+
+func (s *service) hasLiveSandboxForPauseSnap(snapID, excludeSandboxID string) bool {
+	for _, other := range s.listCubeboxes() {
+		if other == nil || other.ID == excludeSandboxID {
+			continue
+		}
+		if !sandboxLiveForPauseKeep(other) {
+			continue
+		}
+		if other.RestoreBaseID() == snapID || stampedPauseSnapshotID(other) == snapID {
+			return true
+		}
+	}
+	return false
+}
+
+// bestEffortRemoveCubestorLocalPauseMetadata removes the origin node's local
+// cubestor pause metadata package once no remaining live sandbox on this node
+// references snapID, without touching the shared copy on remote storage.
+func (s *service) bestEffortRemoveCubestorLocalPauseMetadata(ctx context.Context, backend, snapID, excludeSandboxID string) {
+	snapID = strings.TrimSpace(snapID)
+	if snapID == "" {
+		return
+	}
+	if !storage.IsCubestorBackend(backend) {
+		if _, used := lookupPauseCatalog(snapID, backend); !storage.IsCubestorBackend(used) {
+			return
+		}
+	}
+	if s.hasLiveSandboxForPauseSnap(snapID, excludeSandboxID) {
+		return
+	}
+	if err := removeCubestorLocalPauseMetadataFn(ctx, snapID); err != nil {
+		log.G(ctx).Warnf("remove local cubestor pause metadata (snap=%s) failed: %v", snapID, err)
+	}
 }
 
 // bestEffortDetachSnapshotMemory detaches a cubestor snapshot's memory block
@@ -1252,16 +1294,8 @@ func (s *service) bestEffortDetachSnapshotMemory(ctx context.Context, backend, s
 		}
 		backend = cow.BackendCubestor
 	}
-	for _, other := range s.listCubeboxes() {
-		if other == nil || other.ID == excludeSandboxID {
-			continue
-		}
-		if !sandboxLiveForPauseKeep(other) {
-			continue
-		}
-		if other.RestoreBaseID() == snapID || stampedPauseSnapshotID(other) == snapID {
-			return
-		}
+	if s.hasLiveSandboxForPauseSnap(snapID, excludeSandboxID) {
+		return
 	}
 	var memVol, memKind string
 	if entry, err := getLocalSnapshotForFn(ctx, backend, snapID); err == nil && entry != nil {

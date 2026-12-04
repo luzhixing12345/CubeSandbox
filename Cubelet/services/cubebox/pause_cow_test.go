@@ -749,10 +749,12 @@ func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T)
 	origGet := getLocalSnapshotForFn
 	origList := listCubeboxesForTest
 	origDeactivate := deactivateSnapshotMemoryForFn
+	origRemoveLocal := removeCubestorLocalPauseMetadataFn
 	t.Cleanup(func() {
 		getLocalSnapshotForFn = origGet
 		listCubeboxesForTest = origList
 		deactivateSnapshotMemoryForFn = origDeactivate
+		removeCubestorLocalPauseMetadataFn = origRemoveLocal
 	})
 
 	snapID := "snap-async-detach-00000001"
@@ -767,23 +769,37 @@ func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T)
 	}
 
 	release := make(chan struct{})
+	events := make(chan string, 2)
 	done := make(chan struct {
 		ctxErr error
 		target string
 	}, 1)
 	deactivateSnapshotMemoryForFn = func(ctx context.Context, backend, name, kind string) error {
 		<-release
+		events <- "detach"
 		done <- struct {
 			ctxErr error
 			target string
 		}{ctxErr: ctx.Err(), target: backend + ":" + name + ":" + kind}
 		return nil
 	}
+	removed := make(chan struct {
+		ctxErr error
+		snapID string
+	}, 1)
+	removeCubestorLocalPauseMetadataFn = func(ctx context.Context, id string) error {
+		events <- "remove-local"
+		removed <- struct {
+			ctxErr error
+			snapID string
+		}{ctxErr: ctx.Err(), snapID: id}
+		return nil
+	}
 
 	callerCtx, cancel := context.WithCancel(context.Background())
 	svc := &service{}
 	svc.detachPausedTombstoneMemoryAsync(callerCtx, "cubestor", snapID, "sb-origin")
-	// Cancel caller RPC context immediately to verify background detach survives it.
+	// Cancel caller RPC context immediately to verify background cleanup survives it.
 	cancel()
 	close(release)
 
@@ -794,4 +810,48 @@ func TestDetachPausedTombstoneMemoryAsyncDetachesAfterCallerCancel(t *testing.T)
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for async tombstone memory detach")
 	}
+	select {
+	case res := <-removed:
+		require.NoError(t, res.ctxErr)
+		require.Equal(t, snapID, res.snapID)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async local pause metadata cleanup")
+	}
+	require.Equal(t, "detach", <-events)
+	require.Equal(t, "remove-local", <-events)
+}
+
+func TestBestEffortRemoveCubestorLocalPauseMetadataGuards(t *testing.T) {
+	origList := listCubeboxesForTest
+	origRemoveLocal := removeCubestorLocalPauseMetadataFn
+	t.Cleanup(func() {
+		listCubeboxesForTest = origList
+		removeCubestorLocalPauseMetadataFn = origRemoveLocal
+	})
+
+	snapID := "snap-local-meta-guard-0001"
+	var removed []string
+	removeCubestorLocalPauseMetadataFn = func(_ context.Context, id string) error {
+		removed = append(removed, id)
+		return nil
+	}
+
+	// Non-cubestor backend skips local cubestor metadata removal.
+	listCubeboxesForTest = func() []*cubeboxstore.CubeBox { return nil }
+	svc := &service{}
+	svc.bestEffortRemoveCubestorLocalPauseMetadata(context.Background(), "xfs", snapID, "sb-origin")
+	require.Empty(t, removed)
+
+	// Another live sandbox referencing snapID blocks local metadata removal.
+	other := newCubeboxWithStatusForTest("sb-other", cubeboxstore.Status{
+		StartedAt: time.Now().UnixNano(),
+	})
+	stampPauseSnapshotID(other, snapID)
+	listCubeboxesForTest = func() []*cubeboxstore.CubeBox { return []*cubeboxstore.CubeBox{other} }
+	svc.bestEffortRemoveCubestorLocalPauseMetadata(context.Background(), "cubestor", snapID, "sb-origin")
+	require.Empty(t, removed)
+
+	// Excluded sandbox itself does not block cleanup.
+	svc.bestEffortRemoveCubestorLocalPauseMetadata(context.Background(), "cubestor", snapID, "sb-other")
+	require.Equal(t, []string{snapID}, removed)
 }
