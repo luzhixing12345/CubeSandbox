@@ -1206,18 +1206,32 @@ test_cubestor_release_and_runtime_wiring() {
   local env_example="${ONE_CLICK_DIR}/env.example"
   local cubelet_config="${ONE_CLICK_DIR}/scripts/common/cubelet_config.sh"
   local cubelet_start="${ONE_CLICK_DIR}/scripts/systemd/cubelet-start.sh"
+  local mount_sh="${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh"
+  local release_images_wf="${ONE_CLICK_DIR}/../../.github/workflows/release-docker-images.yml"
 
-  # cubestord and cubestorcli are built from the in-repo Cubestor crate.
+  # Only cubestorcli is built and packaged as a host binary; cubestord runs as
+  # a Docker container image built and published via release-docker-images.yml.
   assert_contains "${builder}" 'track_cubestor'
-  assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestord'
   assert_contains "${builder}" '/workspace/Cubestor/target/release/cubestorcli'
-  assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestord"'
+  assert_not_contains "${builder}" '/workspace/Cubestor/target/release/cubestord'
   assert_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestorcli"'
+  assert_not_contains "${bundle}" '"${PACKAGE_ROOT}/cubestor/bin/cubestord"'
   assert_contains "${bundle}" '"${PACKAGE_ROOT}/scripts/cubestor"'
   assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli'
-  assert_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord'
+  assert_not_contains "${install_sh}" 'install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord'
+  assert_file "${ONE_CLICK_DIR}/cubestord/Dockerfile"
+  assert_file "${ONE_CLICK_DIR}/cubestord/Dockerfile.dockerignore"
+  assert_contains "${release_images_wf}" '"dockerfile": "deploy/one-click/cubestord/Dockerfile"'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestor/cubestord.ctl'
+  assert_contains "${env_example}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_not_contains "${env_example}" 'CUBE_CUBESTOR_CUBESTORD_PATH='
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_contains "${install_sh}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_contains "${mount_sh}" 'CUBESTORD_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_contains "${mount_sh}" 'CUBESTORD_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_contains "${mount_sh}" 'if docker image inspect "${CUBESTORD_IMAGE}" >/dev/null 2>&1; then'
   # The documented workflow flips ONE_CLICK_ENABLE_CUBESTOR=1 *after* install, so
-  # the binaries must be staged whenever the payload exists, not only when the
+  # cubestorcli must be staged whenever the payload exists, not only when the
   # installer-time toggle is already on.
   assert_contains "${install_sh}" 'if [[ -d "${cubestor_payload}" ]]; then'
   assert_contains "${install_sh}" 'ONE_CLICK_ENABLE_CUBESTOR=1 but the release bundle has no cubestor payload'
@@ -1226,7 +1240,27 @@ test_cubestor_release_and_runtime_wiring() {
   # match a line, not compare the whole output.
   assert_contains "${install_sh}" 'CUBE_CUBESTOR_MOUNT_OPTS="${CUBE_CUBESTOR_MOUNT_OPTS:---writeback=false}"'
   assert_contains "${env_example}" 'CUBE_CUBESTOR_MOUNT_OPTS=--writeback=false'
-  assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'Cubestor requires JuiceFS writeback disabled'
+  assert_contains "${mount_sh}" 'Cubestor requires JuiceFS writeback disabled'
+  # Upgrade merge migrates host-binary cubestord defaults to container defaults,
+  # updates old official TCR tags, drops CUBE_CUBESTOR_CUBESTORD_PATH, and keeps
+  # custom operator images intact.
+  local old_env="${TMP_DIR}/cubestor-old.env"
+  local merged_env="${TMP_DIR}/cubestor-merged.env"
+  local merged_diff="${TMP_DIR}/cubestor-merged.diff"
+  cat > "${old_env}" <<'EOF'
+CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestord.ctl
+CUBE_CUBESTOR_CUBESTORD_PATH=/usr/local/bin/cubestord
+CUBE_CUBESTOR_CUBESTORD_IMAGE=
+EOF
+  merge_env_three_way "${env_example}" "${old_env}" "" "" "${merged_env}" "${merged_diff}" 2>/dev/null
+  assert_contains "${merged_env}" 'CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestor/cubestord.ctl'
+  assert_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
+  assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_PATH'
+  cat > "${old_env}" <<'EOF'
+CUBE_CUBESTOR_CUBESTORD_IMAGE=my-registry.internal/cubestord:custom
+EOF
+  merge_env_three_way "${env_example}" "${old_env}" "" "" "${merged_env}" "${merged_diff}" 2>/dev/null
+  assert_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=my-registry.internal/cubestord:custom'
   local cubestor_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-cubestor.service"
   assert_contains "${cubestor_unit}" 'grep -qx "fuse.juicefs"'
   assert_not_contains "${cubestor_unit}" 'test "$(findmnt'

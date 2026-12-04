@@ -93,7 +93,6 @@ OPS_AGENT_BIN_OVERRIDE="${ONE_CLICK_OPS_AGENT_BIN:-}"
 CUBEVSMAPDUMP_BIN_OVERRIDE="${ONE_CLICK_CUBEVSMAPDUMP_BIN:-}"
 VOLUME_S3_BIN_OVERRIDE="${ONE_CLICK_VOLUME_S3_BIN:-}"
 S3LVOL_DIR="${ONE_CLICK_S3LVOL_DIR:-}"
-CUBESTORD_BIN_OVERRIDE="${ONE_CLICK_CUBESTORD_BIN:-}"
 CUBESTORCLI_BIN_OVERRIDE="${ONE_CLICK_CUBESTORCLI_BIN:-}"
 
 go_version_ldflags() {
@@ -802,19 +801,16 @@ mkdir -p \
 
 copy_file "${CORE_BIN_DIR}/cubevsmapdump" "${PACKAGE_ROOT}/cube-vs/network/bin/cubevsmapdump"
 
-# Hybrid backend payload from the in-repo Cubestor crate. The builder wrapper
-# always supplies these overrides; direct invocations may omit Hybrid and keep
-# producing an otherwise valid one-click bundle.
-if [[ -n "${CUBESTORD_BIN_OVERRIDE}" || -n "${CUBESTORCLI_BIN_OVERRIDE}" ]]; then
-  ensure_file "${CUBESTORD_BIN_OVERRIDE}"
+# Cubestor host CLI payload from the in-repo Cubestor crate (cubestord itself
+# runs as a Docker container image). The builder wrapper always supplies this
+# override; direct invocations may omit Cubestor and keep producing an
+# otherwise valid one-click bundle.
+if [[ -n "${CUBESTORCLI_BIN_OVERRIDE}" ]]; then
   ensure_file "${CUBESTORCLI_BIN_OVERRIDE}"
-  copy_file "${CUBESTORD_BIN_OVERRIDE}" "${PACKAGE_ROOT}/cubestor/bin/cubestord"
   copy_file "${CUBESTORCLI_BIN_OVERRIDE}" "${PACKAGE_ROOT}/cubestor/bin/cubestorcli"
-  chmod 0755 \
-    "${PACKAGE_ROOT}/cubestor/bin/cubestord" \
-    "${PACKAGE_ROOT}/cubestor/bin/cubestorcli"
+  chmod 0755 "${PACKAGE_ROOT}/cubestor/bin/cubestorcli"
 else
-  log "WARN: cubestord/cubestorcli overrides not set; Hybrid storage payload omitted"
+  log "WARN: cubestorcli override not set; Cubestor CLI payload omitted"
 fi
 
 # Lay down the one-click CubeAPI assets (Dockerfile, etc.) first, then copy the

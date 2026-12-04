@@ -26,7 +26,7 @@ remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 # Readiness is the cubestord control endpoint written into cubestor.conf
 # (control-socket), not a data-plane socket. Cubelet reads the same value from
 # that file, so config_path there is what actually matters.
-socket_path="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+socket_path="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 cubestorcli_path="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 cubestor_conf="${CUBE_CUBESTOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.conf}"
 

@@ -23,7 +23,7 @@ ExecStart=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cubestor
 # itself on top of the data disk, so `findmnt -T` reports the underlying xfs
 # mount plus the JuiceFS entries. Comparing the entire output to "fuse.juicefs"
 # never matches and left the unit stuck in activating until TimeoutStartSec.
-ExecStartPost=/usr/bin/bash -c 'ctl="$${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"; for i in $$(seq 1 120); do ready=0; if [[ "$${ctl}" == /* ]]; then [[ -S "$${ctl}" ]] && ready=1; else h="$${ctl%:*}"; p="$${ctl##*:}"; (exec 3<>"/dev/tcp/$${h}/$${p}") >/dev/null 2>&1 && ready=1; fi; [[ "$${ready}" == "1" ]] && findmnt -rn -T "$${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" -o FSTYPE 2>/dev/null | grep -qx "fuse.juicefs" && exit 0; sleep 1; done; exit 1'
+ExecStartPost=/usr/bin/bash -c 'ctl="$${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"; for i in $$(seq 1 120); do ready=0; if [[ "$${ctl}" == /* ]]; then [[ -S "$${ctl}" ]] && ready=1; else h="$${ctl%:*}"; p="$${ctl##*:}"; (exec 3<>"/dev/tcp/$${h}/$${p}") >/dev/null 2>&1 && ready=1; fi; [[ "$${ready}" == "1" ]] && findmnt -rn -T "$${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" -o FSTYPE 2>/dev/null | grep -qx "fuse.juicefs" && exit 0; sleep 1; done; exit 1'
 ExecStop=/usr/bin/bash /usr/local/services/cubetoolbox/scripts/systemd/cubestor-mount.sh stop
 Restart=on-failure
 RestartSec=3s

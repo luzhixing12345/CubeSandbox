@@ -191,7 +191,7 @@ set +a
 local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
 remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 frontend="${CUBE_CUBESTOR_FRONTEND:-nvme}"
-control_socket="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+control_socket="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 cubestorcli="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 # cubestord and cubestorcli share this config: it supplies the frontend,
 # endpoint, and both directories, so each command below only names the

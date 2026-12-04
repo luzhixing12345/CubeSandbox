@@ -2,7 +2,9 @@
 
 默认部署用 JuiceFS 把共享层挂载成本地 POSIX 目录（`cubestor.conf` 的 `shared-dir`）。共享层不是文件系统时，可以通过 C ABI `.so` 插件或 gRPC 转发接入。
 
-JuiceFS 默认部署见 [Cubestor 服务配置](./cubestor.md)。
+::: warning
+Cubestor 共享后端插件目前处于 Preview 预览阶段，插件接口在后续版本中仍可能调整。
+:::
 
 ## 三种共享后端
 

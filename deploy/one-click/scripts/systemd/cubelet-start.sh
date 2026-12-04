@@ -36,7 +36,7 @@ write_cubelet_cubestor_config \
   "${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}" \
   "${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}" \
   "${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}" \
-  "${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}" \
+  "${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}" \
   "${ONE_CLICK_ENABLE_CUBESTOR:-0}" \
   "${CUBE_CUBESTOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}" \
   "${CUBE_CUBESTOR_COMMAND_TIMEOUT_MS:-}" \

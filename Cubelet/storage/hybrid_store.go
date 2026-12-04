@@ -25,7 +25,7 @@ import (
 
 const (
 	defaultCubestorCLIPath    = "cubestorcli"
-	defaultCubestorSocketPath = "/run/cubestord.ctl"
+	defaultCubestorSocketPath = "/run/cubestor/cubestord.ctl"
 	// defaultCubestorTimeout bounds a single cubestorcli call. Metadata
 	// operations (create/clone/attach/info) are local and finish in
 	// milliseconds, so a tight bound surfaces a wedged cubestord quickly.

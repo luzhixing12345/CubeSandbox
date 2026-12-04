@@ -268,6 +268,16 @@ python3 tests/perf/cubebench_cubestor_report.py \
 
 > 实际部署时推荐使用 NVMe 前端，NBD 前端无法做到 Cubestord 崩溃重启后自动重连。
 
+测试 nbd 前端需要修改 one click env 的配置并重启 cubestor 和 cubelet 服务，c1/2/3 均需执行。
+
+```bash
+sed -i 's/^CUBE_CUBESTOR_FRONTEND=.*/CUBE_CUBESTOR_FRONTEND=nbd/' /usr/local/services/cubetoolbox/.one-click.env
+```
+
+```bash
+systemctl restart cube-sandbox-cubestor cube-sandbox-cubelet
+```
+
 ### 5.1 从模板启动
 
 | 指标 | 1 并发 | 5 并发 | 10 并发 |

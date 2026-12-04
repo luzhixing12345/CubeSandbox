@@ -2,15 +2,11 @@
 aside: false
 ---
 
-# Cube + Cubestor 跨机存储架构
+# Cubestor 跨机存储架构
 
-本文介绍 CubeSandbox 如何通过 `Cubelet`、`cubestorcli` 与 `cubestord` 协同配合，实现兼顾本地盘性能与跨节点调度能力的分层跨机存储架构。
+本文介绍 CubeSandbox 与 Cubestor 对接的配合流程，实现兼顾本地盘性能与跨节点调度能力的分层跨机存储架构。
 
-> 相关部署步骤见 [Cubestor 服务配置](../guide/cross-node-snapshot/cubestor.md)
->
 > Cubestor 内部存储与数据面设计见 [Cubestor 内部存储设计](./cubestor-internals.md)
->
-> 性能测试数据见 [Cubestor 多节点性能基准测试报告](/zh/blog/posts/2026-12-04-cubesandbox-cubestor-perf-benchmark)
 
 ## 方案背景
 

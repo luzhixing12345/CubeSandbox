@@ -7,6 +7,8 @@ set -euo pipefail
 
 JFS_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
 JFS_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
+CUBESTORD_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:v0.8.0"
+CUBESTORD_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cubestord:v0.8.0"
 # XFS project-quota helpers for the node-local layer (CUBE_CUBESTOR_LOCAL_QUOTA).
 # Resolved relative to this script because the release bundle keeps both under
 # scripts/, and the installer path is the same relative layout.
@@ -22,7 +24,17 @@ else
 fi
 
 CONTAINER_NAME="${CUBE_CUBESTOR_JFS_CONTAINER_NAME:-cube-sandbox-cubestor-jfs}"
-CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE:-}"
+if [[ -n "${CUBE_CUBESTOR_CUBESTORD_IMAGE:-}" ]]; then
+  if [[ "${MIRROR:-}" == "cn" && "${CUBE_CUBESTOR_CUBESTORD_IMAGE}" == "${CUBESTORD_IMAGE_INT_DEFAULT}" ]]; then
+    CUBESTORD_IMAGE="${CUBESTORD_IMAGE_CN_DEFAULT}"
+  else
+    CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE}"
+  fi
+elif [[ "${MIRROR:-}" == "cn" ]]; then
+  CUBESTORD_IMAGE="${CUBESTORD_IMAGE_CN_DEFAULT}"
+else
+  CUBESTORD_IMAGE="${CUBESTORD_IMAGE_INT_DEFAULT}"
+fi
 CUBESTORD_CONTAINER_NAME="${CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME:-cube-sandbox-cubestord}"
 MOUNT_PATH="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
@@ -38,8 +50,7 @@ NVME_IO_QUEUES="${CUBE_CUBESTOR_NVME_IO_QUEUES:-4}"
 # can clash with other NBD users on the same host.
 NVME_PORT="${CUBE_CUBESTOR_NVME_PORT:-4420}"
 NBD_PORT="${CUBE_CUBESTOR_NBD_PORT:-10809}"
-CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
-CUBESTORD_BIN="${CUBE_CUBESTOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
+CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 CUBESTORCLI_BIN="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
 # Keep runtime files under /run/cubestor so containerized cubestord only needs
 # a single dedicated bind mount instead of exposing host /run.
@@ -127,13 +138,12 @@ cleanup_nbd_devices() {
 # spin for its full 30s internal umount timeout and pushed the stop past
 # TimeoutStopSec.
 stop_cubestord() {
-  if [[ -n "${CUBESTORD_IMAGE}" ]]; then
-    docker stop --time 10 "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
-    [[ -n "${CUBESTORD_PID:-}" ]] && wait "${CUBESTORD_PID}" >/dev/null 2>&1 || true
-    return 0
-  fi
-  local pid="${CUBESTORD_PID:-}"
-  if [[ -z "${pid}" ]] && [[ -r "${CUBESTORD_PIDFILE}" ]]; then
+  docker stop --time 10 "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  [[ -n "${CUBESTORD_PID:-}" ]] && wait "${CUBESTORD_PID}" >/dev/null 2>&1 || true
+  # Clean up any legacy host-binary cubestord still holding the pidfile during
+  # an upgrade from host mode to Docker mode.
+  local pid=""
+  if [[ -r "${CUBESTORD_PIDFILE}" ]]; then
     pid="$(cat "${CUBESTORD_PIDFILE}" 2>/dev/null)"
   fi
   if [[ -z "${pid}" ]] || ! [[ "${pid}" =~ ^[0-9]+$ ]]; then
@@ -351,9 +361,6 @@ do_start() {
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
   command -v modprobe >/dev/null 2>&1 || die "modprobe is not installed"
   [[ -c /dev/fuse ]] || die "/dev/fuse is not available"
-  if [[ -z "${CUBESTORD_IMAGE}" ]]; then
-    [[ -x "${CUBESTORD_BIN}" ]] || die "cubestord is not executable: ${CUBESTORD_BIN}"
-  fi
   [[ "${CACHE_SIZE_MB}" =~ ^[0-9]+$ ]] || die "CUBE_CUBESTOR_CACHE_SIZE_MB must be an integer"
 
   # Raise the descriptor limit for cubestord and its JuiceFS child. The unit
@@ -432,45 +439,49 @@ do_start() {
   is_juicefs_mount || die "${MOUNT_PATH} is not a JuiceFS mount"
 
   [[ "${CONTROL_SOCKET}" == /* ]] && rm -f "${CONTROL_SOCKET}"
-  if [[ -n "${CUBESTORD_IMAGE}" ]]; then
-    local log_dir ctl_dir nofile_soft nofile_hard
-    log_dir="$(dirname "${CUBESTOR_LOG_FILE}")"
-    local -a cubestord_mounts=(
-      --mount "type=bind,source=${LOCAL_DIR},target=${LOCAL_DIR}"
-      --mount "type=bind,source=${MOUNT_PATH},target=${MOUNT_PATH},bind-propagation=rslave"
-      --mount "type=bind,source=${CUBESTORD_RUN_DIR},target=${CUBESTORD_RUN_DIR}"
-      --mount "type=bind,source=${log_dir},target=${log_dir}"
-      --mount "type=bind,source=${CUBESTOR_CONF},target=${CUBESTOR_CONF},readonly"
-    )
-    if [[ "${CONTROL_SOCKET}" == /* ]]; then
-      ctl_dir="$(dirname "${CONTROL_SOCKET}")"
-      if [[ "${ctl_dir}" == "/run" || "${ctl_dir}" == "/var/run" || "${ctl_dir}" == "/" ]]; then
-        die "containerized cubestord refuses to bind-mount host '${ctl_dir}'; set CUBE_CUBESTOR_CONTROL_SOCKET=${CUBESTORD_RUN_DIR}/cubestord.ctl"
-      fi
-      if [[ "${ctl_dir}" != "${CUBESTORD_RUN_DIR}" ]]; then
-        cubestord_mounts+=(--mount "type=bind,source=${ctl_dir},target=${ctl_dir}")
-      fi
+  local log_dir ctl_dir nofile_soft nofile_hard
+  log_dir="$(dirname "${CUBESTOR_LOG_FILE}")"
+  local -a cubestord_mounts=(
+    --mount "type=bind,source=${LOCAL_DIR},target=${LOCAL_DIR}"
+    --mount "type=bind,source=${MOUNT_PATH},target=${MOUNT_PATH},bind-propagation=rslave"
+    --mount "type=bind,source=${CUBESTORD_RUN_DIR},target=${CUBESTORD_RUN_DIR}"
+    --mount "type=bind,source=${log_dir},target=${log_dir}"
+    --mount "type=bind,source=${CUBESTOR_CONF},target=${CUBESTOR_CONF},readonly"
+  )
+  if [[ "${CONTROL_SOCKET}" == /* ]]; then
+    ctl_dir="$(dirname "${CONTROL_SOCKET}")"
+    if [[ "${ctl_dir}" == "/run" || "${ctl_dir}" == "/var/run" || "${ctl_dir}" == "/" ]]; then
+      die "containerized cubestord refuses to bind-mount host '${ctl_dir}'; set CUBE_CUBESTOR_CONTROL_SOCKET=${CUBESTORD_RUN_DIR}/cubestord.ctl"
     fi
-    nofile_soft="$(ulimit -Sn)"
-    nofile_hard="$(ulimit -Hn)"
-    [[ "${nofile_hard}" =~ ^[0-9]+$ ]] || nofile_hard="${nofile_soft}"
-    docker rm -f "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
-    log "starting cubestord container ${CUBESTORD_CONTAINER_NAME} (image=${CUBESTORD_IMAGE}, frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET}, nofile=${nofile_soft}:${nofile_hard})"
-    docker run --rm --name "${CUBESTORD_CONTAINER_NAME}" \
-      --network host \
-      --pid host \
-      --cap-drop ALL \
-      --security-opt no-new-privileges:true \
-      --ulimit "nofile=${nofile_soft}:${nofile_hard}" \
-      "${cubestord_mounts[@]}" \
-      "${CUBESTORD_IMAGE}" \
-      -c "${CUBESTOR_CONF}" &
-    CUBESTORD_PID=$!
-  else
-    log "starting cubestord (frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET})"
-    "${CUBESTORD_BIN}" -c "${CUBESTOR_CONF}" &
-    CUBESTORD_PID=$!
+    if [[ "${ctl_dir}" != "${CUBESTORD_RUN_DIR}" ]]; then
+      cubestord_mounts+=(--mount "type=bind,source=${ctl_dir},target=${ctl_dir}")
+    fi
   fi
+  # Prefer an exact local image reference (supports preloaded/offline images),
+  # and pull synchronously before backgrounding `docker run` so image download
+  # time does not trip the short control-socket readiness wait loop below.
+  if docker image inspect "${CUBESTORD_IMAGE}" >/dev/null 2>&1; then
+    log "using local image ${CUBESTORD_IMAGE}"
+  else
+    log "local image not found; pulling ${CUBESTORD_IMAGE}"
+    docker pull "${CUBESTORD_IMAGE}" >/dev/null || \
+      die "pull failed for ${CUBESTORD_IMAGE} and no local copy is cached; check registry reachability and credentials (or set MIRROR=cn / CUBE_CUBESTOR_CUBESTORD_IMAGE)"
+  fi
+  nofile_soft="$(ulimit -Sn)"
+  nofile_hard="$(ulimit -Hn)"
+  [[ "${nofile_hard}" =~ ^[0-9]+$ ]] || nofile_hard="${nofile_soft}"
+  docker rm -f "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  log "starting cubestord container ${CUBESTORD_CONTAINER_NAME} (image=${CUBESTORD_IMAGE}, frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET}, nofile=${nofile_soft}:${nofile_hard})"
+  docker run --rm --name "${CUBESTORD_CONTAINER_NAME}" \
+    --network host \
+    --pid host \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --ulimit "nofile=${nofile_soft}:${nofile_hard}" \
+    "${cubestord_mounts[@]}" \
+    "${CUBESTORD_IMAGE}" \
+    -c "${CUBESTOR_CONF}" &
+  CUBESTORD_PID=$!
   for _ in $(seq 1 50); do
     if is_endpoint_ready "${CONTROL_SOCKET}"; then
       break

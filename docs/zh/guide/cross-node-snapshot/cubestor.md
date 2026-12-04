@@ -13,7 +13,7 @@ Cubestor 跨机存储方案目前处于 Preview 预览阶段，配置项、部�
 **请注意**，如需使用 Cubestor 请在安装完成后详细阅读[配置说明](#配置说明)了解相关概念，以便针对系统存储情况进行配置。
 
 > - 性能基准见 [Cubestor 多节点性能基准测试报告](/zh/blog/posts/2026-12-04-cubesandbox-cubestor-perf-benchmark)。
-> - Cube + Cubestor 跨机存储架构设计见 [Cube + Cubestor 跨机存储架构](/zh/architecture/cubestor-storage)。
+> - Cubestor 跨机存储架构设计见 [Cubestor 跨机存储架构](/zh/architecture/cubestor-storage)。
 > - Cubestor 内部存储与数据面设计见 [Cubestor 内部存储设计](/zh/architecture/cubestor-internals)。
 
 ## 前置条件
@@ -37,6 +37,8 @@ sudo /usr/local/services/cubetoolbox/scripts/cubestor/check.sh dep
 
 默认 one-click 不会启用 Cubestor 存储方案，需要手动开启。
 
+**应先在控制节点完成配置，然后再操作计算节点。**
+
 可以在安装前编辑 one-click 包中的 `.env`，也可以在安装完成后修改全局配置文件：
 
 ```bash
@@ -48,9 +50,8 @@ vim .env
 vim /usr/local/services/cubetoolbox/.one-click.env
 ```
 
-### 控制节点初始化
 
-首先应在控制节点完成配置，然后再操作计算节点。
+### 控制节点初始化
 
 Cube 默认使用控制节点上的 Redis 作为 JuiceFS 元数据引擎，使用控制节点上的 MinIO 作为对象存储。
 
@@ -268,6 +269,7 @@ sudo /usr/local/services/cubetoolbox/scripts/cubestor/mount.sh unmount
 ```bash
 journalctl -u cube-sandbox-cubestor.service -n 200 --no-pager
 tail -n 100 /data/log/cubestor/cubestord.log
+docker logs cube-sandbox-cubestord
 docker logs cube-sandbox-cubestor-jfs
 docker logs cube-sandbox-cubestor-redis
 ```

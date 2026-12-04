@@ -2122,10 +2122,24 @@ CUBE_CUBESTOR_NVME_PORT="${CUBE_CUBESTOR_NVME_PORT:-4420}"
 CUBE_CUBESTOR_NBD_PORT="${CUBE_CUBESTOR_NBD_PORT:-10809}"
 CUBE_CUBESTOR_THREADS="${CUBE_CUBESTOR_THREADS:-16}"
 CUBE_CUBESTOR_LOG_LEVEL="${CUBE_CUBESTOR_LOG_LEVEL:-info}"
-CUBE_CUBESTOR_CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
+CUBE_CUBESTOR_CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 CUBE_CUBESTOR_CUBESTORCLI_PATH="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
-CUBE_CUBESTOR_CUBESTORD_PATH="${CUBE_CUBESTOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
-CUBE_CUBESTOR_CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE:-}"
+# cubestord container image. Resolution priority mirrors CUBE_JFS_IMAGE /
+# cube-proxy / cube-egress:
+#   1. explicit custom CUBE_CUBESTOR_CUBESTORD_IMAGE
+#   2. MIRROR=cn -> cube-sandbox-cn.tencentcloudcr.com
+#   3. default   -> cube-sandbox-int.tencentcloudcr.com
+CUBE_CUBESTOR_CUBESTORD_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:v0.8.0"
+CUBE_CUBESTOR_CUBESTORD_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cubestord:v0.8.0"
+if [[ -z "${CUBE_CUBESTOR_CUBESTORD_IMAGE:-}" ]]; then
+  if [[ "${MIRROR:-}" == "cn" ]]; then
+    CUBE_CUBESTOR_CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE_CN_DEFAULT}"
+  else
+    CUBE_CUBESTOR_CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE_INT_DEFAULT}"
+  fi
+elif [[ "${MIRROR:-}" == "cn" && "${CUBE_CUBESTOR_CUBESTORD_IMAGE}" == "${CUBE_CUBESTOR_CUBESTORD_IMAGE_INT_DEFAULT}" ]]; then
+  CUBE_CUBESTOR_CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE_CN_DEFAULT}"
+fi
 CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME="${CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME:-cube-sandbox-cubestord}"
 CUBE_CUBESTOR_VERIFY_CRC="${CUBE_CUBESTOR_VERIFY_CRC:-false}"
 case "${CUBE_CUBESTOR_VERIFY_CRC}" in
@@ -2403,37 +2417,33 @@ else
 fi
 
 cubestor_payload="${INSTALL_PREFIX}/cubestor"
-# The bundler always ships the Cubestor payload, and the documented post-install
-# workflow flips ONE_CLICK_ENABLE_CUBESTOR=1 in .one-click.env and then runs
-# scripts/cubestor/{init,mount}.sh, which expect these absolute paths. So
-# stage the binaries whenever the payload is present instead of keying that on
-# the installer-time toggle -- otherwise flipping the switch after install
-# fails with "cubestorcli is not executable: /usr/local/bin/cubestorcli".
+# The bundler always ships the Cubestor CLI payload, and the documented
+# post-install workflow flips ONE_CLICK_ENABLE_CUBESTOR=1 in .one-click.env and
+# then runs scripts/cubestor/{init,mount}.sh, which expect cubestorcli on the
+# host (cubestord itself runs as a Docker container image). So stage cubestorcli
+# whenever the payload is present instead of keying that on the installer-time
+# toggle -- otherwise flipping the switch after install fails with
+# "cubestorcli is not executable: /usr/local/bin/cubestorcli".
 # The toggle keeps its other meanings: enabling the unit at boot and patching
 # Cubelet's [cow.cubestor] config (see scripts/systemd/cubestor-mount.sh).
 if [[ -d "${cubestor_payload}" ]]; then
   ensure_dir "${cubestor_payload}"
   ensure_file "${cubestor_payload}/bin/cubestorcli"
-  ensure_file "${cubestor_payload}/bin/cubestord"
   install -m 0755 "${cubestor_payload}/bin/cubestorcli" /usr/local/bin/cubestorcli
-  install -m 0755 "${cubestor_payload}/bin/cubestord" /usr/local/bin/cubestord
-  # cubestord replaced the nbdkit plugin; drop the artifacts of that scheme so a
-  # stale plugin cannot be picked up by an old unit file.
+  # cubestord now runs in Docker (and replaced the old nbdkit plugin); drop any
+  # stale host binaries/plugins from earlier schemes.
   rm -f \
+    /usr/local/bin/cubestord \
     /usr/local/bin/cubestor \
     /usr/local/bin/nbdkit \
     /usr/local/lib/cube-sandbox/nbdkit-overlay-plugin.so \
     /usr/local/lib/cube-sandbox/nbdkit-cubestor-plugin.so
   rmdir /usr/local/lib/cube-sandbox 2>/dev/null || true
-  for cubestor_binary in \
-    /usr/local/bin/cubestorcli \
-    /usr/local/bin/cubestord; do
-    [[ -e "${cubestor_binary}" ]] || die "missing Cubestor artifact: ${cubestor_binary}"
-    if ldd "${cubestor_binary}" 2>&1 | grep -q 'not found'; then
-      ldd "${cubestor_binary}" >&2 || true
-      die "Cubestor artifact has unresolved shared libraries: ${cubestor_binary}"
-    fi
-  done
+  [[ -e /usr/local/bin/cubestorcli ]] || die "missing Cubestor artifact: /usr/local/bin/cubestorcli"
+  if ldd /usr/local/bin/cubestorcli 2>&1 | grep -q 'not found'; then
+    ldd /usr/local/bin/cubestorcli >&2 || true
+    die "Cubestor artifact has unresolved shared libraries: /usr/local/bin/cubestorcli"
+  fi
 elif [[ "${ONE_CLICK_ENABLE_CUBESTOR}" == "1" ]]; then
   die "ONE_CLICK_ENABLE_CUBESTOR=1 but the release bundle has no cubestor payload at ${cubestor_payload}"
 fi
@@ -2693,7 +2703,7 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS" "${CUBE_CUBESTOR_THR
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOG_LEVEL" "${CUBE_CUBESTOR_LOG_LEVEL}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONTROL_SOCKET" "${CUBE_CUBESTOR_CONTROL_SOCKET}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORCLI_PATH" "${CUBE_CUBESTOR_CUBESTORCLI_PATH}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_PATH" "${CUBE_CUBESTOR_CUBESTORD_PATH}"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_PATH"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_IMAGE" "${CUBE_CUBESTOR_CUBESTORD_IMAGE}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME" "${CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_VERIFY_CRC" "${CUBE_CUBESTOR_VERIFY_CRC}"
