@@ -146,12 +146,24 @@ func cleanupTemplateReplicasOnNodes(ctx context.Context, templateID string, repl
 	if len(replicas) == 0 || len(targets) == 0 {
 		return nil
 	}
-	// Only JFS records one replica per host-fact variant; cubestor has a single
-	// replica on its build node, so it takes the generic node-scoped path.
-	if constants.IsJFSBackend(backend) {
+	// Shared-remote backends (jfs, cubestor) record one replica per host-fact
+	// variant. Cubestor additionally keeps per-node NBD/NVMe attachments and
+	// local overlays for any variant a peer has used, so expand each variant
+	// locator across healthy nodes before rebuilding.
+	if constants.IsSharedRemoteBackend(backend) {
 		locators := jfsRedoCleanupLocators(templateID, replicas, targets)
 		if len(locators) == 0 {
 			return nil
+		}
+		if constants.IsCubestorBackend(backend) {
+			instanceType := cubeboxv1.InstanceType_cubebox.String()
+			for _, replica := range replicas {
+				if it := strings.TrimSpace(replica.InstanceType); it != "" {
+					instanceType = it
+					break
+				}
+			}
+			locators = appendCubestorHealthyCleanupLocators(locators, instanceType)
 		}
 		return cleanupTemplateReplicasWithLocators(ctx, templateID, locators, backend)
 	}

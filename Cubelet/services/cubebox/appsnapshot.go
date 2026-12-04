@@ -129,23 +129,23 @@ func (s *service) AppSnapshot(ctx context.Context, req *cubebox.AppSnapshotReque
 		return rsp, nil
 	}
 	templateID := logicalTemplateID
-	if backend == cow.BackendJFS &&
+	if (backend == cow.BackendJFS || backend == cow.BackendCubestor) &&
 		createReq.GetAnnotations()[constants.MasterAnnotationJFSTemplateVariantPolicy] == constants.MasterJFSTemplateVariantPolicyV1 {
 		templateID = strings.TrimSpace(createReq.GetAnnotations()[constants.MasterAnnotationJFSTemplateVariantID])
 		if templateID == "" {
 			rsp.Ret.RetCode = errorcode.ErrorCode_InvalidParamFormat
-			rsp.Ret.RetMsg = fmt.Sprintf("annotation %s is required for a variant JFS template",
-				constants.MasterAnnotationJFSTemplateVariantID)
+			rsp.Ret.RetMsg = fmt.Sprintf("annotation %s is required for a variant %s template",
+				constants.MasterAnnotationJFSTemplateVariantID, backend)
 			return rsp, nil
 		}
 		if err := pathutil.ValidateSafeID(templateID); err != nil {
 			rsp.Ret.RetCode = errorcode.ErrorCode_InvalidParamFormat
-			rsp.Ret.RetMsg = fmt.Sprintf("invalid JFS template variant ID: %v", err)
+			rsp.Ret.RetMsg = fmt.Sprintf("invalid %s template variant ID: %v", backend, err)
 			return rsp, nil
 		}
 		// Storage workflow plugins still read the established template-id
 		// annotation. AppSnapshot is an internal one-shot request, so point its
-		// temporary sandbox at the selected JFS template variant.
+		// temporary sandbox at the selected shared template variant.
 		createReq.Annotations[constants.MasterAnnotationAppSnapshotTemplateID] = templateID
 	}
 
@@ -589,9 +589,9 @@ func (s *service) AppSnapshot(ctx context.Context, req *cubebox.AppSnapshotReque
 		Kind:              storage.CatalogKindTemplate,
 	})
 	if catalogErr != nil {
-		if backend == cow.BackendJFS {
+		if backend == cow.BackendJFS || backend == cow.BackendCubestor {
 			rsp.Ret.RetCode = errorcode.ErrorCode_Unknown
-			rsp.Ret.RetMsg = fmt.Sprintf("failed to persist jfs template catalog: %v", catalogErr)
+			rsp.Ret.RetMsg = fmt.Sprintf("failed to persist %s template catalog: %v", backend, catalogErr)
 			return rsp, nil
 		}
 		// Catalog write failures do not invalidate the snapshot: master will

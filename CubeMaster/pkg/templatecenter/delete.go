@@ -370,51 +370,71 @@ func (t *templateCleanupTargets) addLocator(locator templateCleanupLocator) {
 }
 
 // appendCubestorHealthyCleanupLocators expands cubestor template/snapshot
-// cleanup targets to every healthy node for instanceType (deduplicated by
-// node ID or IP) so non-origin nodes that cross-node attached a cubestor
-// object also detach their NBD/NVMe device and drop their local overlay.
+// cleanup targets to every healthy node for instanceType (deduplicated per
+// variant and node ID/IP) so non-origin nodes that cross-node attached a
+// cubestor object also detach their NBD/NVMe device and drop their local
+// overlay. Multi-variant templates expand each distinct TemplateVariantID so
+// peers clean up the physical variant IDs rather than only the logical ID.
 func appendCubestorHealthyCleanupLocators(locators []templateCleanupLocator, instanceType string) []templateCleanupLocator {
 	out := make([]templateCleanupLocator, len(locators))
 	copy(out, locators)
-	seenNodeID := make(map[string]struct{}, len(out))
-	seenNodeIP := make(map[string]struct{}, len(out))
+	variants := make([]string, 0, len(out))
+	seenVariant := make(map[string]struct{}, len(out))
+	type nodeVariantKey struct {
+		node    string
+		variant string
+	}
+	seenNodeID := make(map[nodeVariantKey]struct{}, len(out))
+	seenNodeIP := make(map[nodeVariantKey]struct{}, len(out))
 	for _, loc := range out {
+		variantID := strings.TrimSpace(loc.TemplateVariantID)
+		if _, ok := seenVariant[variantID]; !ok {
+			seenVariant[variantID] = struct{}{}
+			variants = append(variants, variantID)
+		}
 		if id := strings.TrimSpace(loc.NodeID); id != "" {
-			seenNodeID[id] = struct{}{}
+			seenNodeID[nodeVariantKey{node: id, variant: variantID}] = struct{}{}
 		}
 		if ip := strings.TrimSpace(loc.NodeIP); ip != "" {
-			seenNodeIP[ip] = struct{}{}
+			seenNodeIP[nodeVariantKey{node: ip, variant: variantID}] = struct{}{}
 		}
 	}
-	for _, n := range cubestorCleanupNodes(instanceType) {
-		if n == nil {
-			continue
-		}
-		nodeID := strings.TrimSpace(n.ID())
-		nodeIP := strings.TrimSpace(n.HostIP())
-		if nodeID == "" && nodeIP == "" {
-			continue
-		}
-		if nodeID != "" {
-			if _, ok := seenNodeID[nodeID]; ok {
+	if len(variants) == 0 {
+		variants = []string{""}
+	}
+	nodes := cubestorCleanupNodes(instanceType)
+	for _, variantID := range variants {
+		for _, n := range nodes {
+			if n == nil {
 				continue
 			}
-		}
-		if nodeIP != "" {
-			if _, ok := seenNodeIP[nodeIP]; ok {
+			nodeID := strings.TrimSpace(n.ID())
+			nodeIP := strings.TrimSpace(n.HostIP())
+			if nodeID == "" && nodeIP == "" {
 				continue
 			}
+			if nodeID != "" {
+				if _, ok := seenNodeID[nodeVariantKey{node: nodeID, variant: variantID}]; ok {
+					continue
+				}
+			}
+			if nodeIP != "" {
+				if _, ok := seenNodeIP[nodeVariantKey{node: nodeIP, variant: variantID}]; ok {
+					continue
+				}
+			}
+			if nodeID != "" {
+				seenNodeID[nodeVariantKey{node: nodeID, variant: variantID}] = struct{}{}
+			}
+			if nodeIP != "" {
+				seenNodeIP[nodeVariantKey{node: nodeIP, variant: variantID}] = struct{}{}
+			}
+			out = append(out, templateCleanupLocator{
+				NodeID:            nodeID,
+				NodeIP:            nodeIP,
+				TemplateVariantID: variantID,
+			})
 		}
-		if nodeID != "" {
-			seenNodeID[nodeID] = struct{}{}
-		}
-		if nodeIP != "" {
-			seenNodeIP[nodeIP] = struct{}{}
-		}
-		out = append(out, templateCleanupLocator{
-			NodeID: nodeID,
-			NodeIP: nodeIP,
-		})
 	}
 	return out
 }

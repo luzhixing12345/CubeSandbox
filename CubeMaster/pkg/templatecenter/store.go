@@ -643,7 +643,7 @@ func normalizeStoredTemplateRequest(req *sandboxtypes.CreateCubeSandboxReq, enab
 	if err != nil {
 		return nil, err
 	}
-	jfsVariantTemplate := enableJFSVariants && constants.IsJFSBackend(storageBackendFromCreate(cloned))
+	jfsVariantTemplate := enableJFSVariants && constants.IsSharedRemoteBackend(storageBackendFromCreate(cloned))
 	delete(cloned.Annotations, constants.CubeAnnotationsAppSnapshotCreate)
 	delete(cloned.Annotations, constants.CubeAnnotationJFSTemplateVariantID)
 	// Runtime plugin metadata may contain opaque provider state. Persist only
@@ -949,12 +949,13 @@ func createReplicaOnNode(ctx context.Context, target *node.Node, templateID stri
 		replica.ErrorMessage = err.Error()
 		return replica, ""
 	}
-	if constants.IsJFSBackend(storageBackendFromCreate(nodeReq)) &&
+	backend := storageBackendFromCreate(nodeReq)
+	if constants.IsSharedRemoteBackend(backend) &&
 		strings.EqualFold(strings.TrimSpace(nodeReq.Annotations[constants.CubeAnnotationsAppSnapshotCreate]), "true") {
 		logicalID := strings.TrimSpace(nodeReq.Annotations[constants.CubeAnnotationAppSnapshotTemplateID])
 		if target.HostFacts == nil {
 			replica.Phase = ReplicaPhaseFailed
-			replica.ErrorMessage = "jfs template variant requires node host facts"
+			replica.ErrorMessage = fmt.Sprintf("%s template variant requires node host facts", backend)
 			telemetry.End(rpcSpan, errors.New(replica.ErrorMessage))
 			return replica, ""
 		}
@@ -963,7 +964,7 @@ func createReplicaOnNode(ctx context.Context, target *node.Node, templateID stri
 		)
 		if !ok {
 			replica.Phase = ReplicaPhaseFailed
-			replica.ErrorMessage = "jfs template variant requires cpuid_hash and host_kernel_release"
+			replica.ErrorMessage = fmt.Sprintf("%s template variant requires cpuid_hash and host_kernel_release", backend)
 			telemetry.End(rpcSpan, errors.New(replica.ErrorMessage))
 			return replica, ""
 		}
