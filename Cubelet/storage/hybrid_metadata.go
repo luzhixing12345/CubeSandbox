@@ -32,10 +32,10 @@ func pathWithin(root, path string) bool {
 }
 
 func cubestorCatalogPresent(entry *SnapshotCatalogEntry) bool {
-	// Only stat local package catalogs so an external local-cache eviction
-	// falls back to the shared catalog; shared catalog cache hits must not
-	// pay a JuiceFS FUSE stat on every lookup.
-	if !pathWithin(CubestorLocalStorageRoot(), entry.MetaDir) {
+	// Skip stat for shared-root catalogs so shared catalog cache hits never
+	// pay a JuiceFS FUSE stat on every lookup; stat non-shared (local)
+	// catalogs so an external local-cache eviction falls back to shared.
+	if pathWithin(CubestorSharedRoot(), entry.MetaDir) {
 		return true
 	}
 	_, err := os.Stat(filepath.Join(entry.MetaDir, snapshotCatalogFileName))

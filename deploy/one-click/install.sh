@@ -6,6 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./scripts/common/cubestor_quota.sh
+source "${SCRIPT_DIR}/scripts/common/cubestor_quota.sh"
 
 # Install mode and upgrade-related flags (M3-1/M3-2/M3-3).
 #   --mode=install   full reinstall (existing config is reset)
@@ -1154,7 +1156,7 @@ check_cubelet_fs_preflight() {
 # so warn during install instead of letting the quota silently go missing at
 # first service start. Not fatal: Cubestor still works, just without the cap.
 check_cubestor_quota_preflight() {
-  local quota_spec="${CUBE_CUBESTOR_LOCAL_QUOTA:-}"
+  local quota_spec="${CUBE_CUBESTOR_LOCAL_QUOTA:-1024G}"
   local local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
   local quota_mib mountpoint
 

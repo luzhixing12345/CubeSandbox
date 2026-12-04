@@ -1292,6 +1292,7 @@ EOF
   assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_QUOTA=1024G'
   assert_contains "${install_sh}" 'CUBE_CUBESTOR_LOCAL_QUOTA="${CUBE_CUBESTOR_LOCAL_QUOTA:-1024G}"'
   assert_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA"'
+  assert_contains "${install_sh}" 'source "${SCRIPT_DIR}/scripts/common/cubestor_quota.sh"'
   assert_contains "${install_sh}" 'check_cubestor_quota_preflight'
   assert_contains "${ONE_CLICK_DIR}/scripts/systemd/cubestor-mount.sh" 'cubestor_quota_apply "${LOCAL_DIR}"'
   assert_contains "${ONE_CLICK_DIR}/scripts/cubestor/check.sh" 'cubestor_quota_describe'

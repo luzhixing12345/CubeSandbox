@@ -13,6 +13,7 @@
 # reclaim watermarks are derived from the cap automatically.
 #
 # Sourced by:
+#   install.sh                         (warns during install preflight)
 #   scripts/systemd/cubestor-mount.sh  (applies it on every service start)
 #   scripts/cubestor/check.sh          (reports and verifies it)
 #
