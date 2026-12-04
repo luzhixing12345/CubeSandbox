@@ -12,6 +12,10 @@ Cubestor 跨机存储方案目前处于 Preview 预览阶段，配置项、部�
 
 **请注意**，如需使用 Cubestor 请在安装完成后详细阅读[配置说明](#配置说明)了解相关概念，以便针对系统存储情况进行配置。
 
+> - 性能基准见 [Cubestor 多节点性能基准测试报告](/zh/blog/posts/2026-12-04-cubesandbox-cubestor-perf-benchmark)。
+> - Cube + Cubestor 跨机存储架构设计见 [Cube + Cubestor 跨机存储架构](/zh/architecture/cubestor-storage)。
+> - Cubestor 内部存储与数据面设计见 [Cubestor 内部存储设计](/zh/architecture/cubestor-internals)。
+
 ## 前置条件
 
 - 内核要求：
@@ -160,10 +164,10 @@ CUBE_CUBESTOR_SECRET_KEY="<COS-SecretKey>"
 
 ## 配置说明
 
-cubestor 的所有配置位于 `/usr/local/services/cubetoolbox/.one-click.env`，修改之后重启 cubestor 服务即可生效
+cubestor 的所有配置位于 `/usr/local/services/cubetoolbox/.one-click.env`，修改之后重启 cubestor 和 cubelet 服务即可生效
 
 ```bash
-sudo systemctl restart cube-sandbox-cubestor.service
+sudo systemctl restart cube-sandbox-cubestor cube-sandbox-cubelet
 ```
 
 `CUBE_CUBESTOR_*` 配置参数众多，但大部分参数无需修改，只需关注以下几个关键配置

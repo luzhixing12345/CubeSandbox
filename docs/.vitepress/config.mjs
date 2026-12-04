@@ -628,6 +628,8 @@ export default withMermaid(defineConfig({
               items: [
                 { text: '架构概览 (Overview)', link: '/zh/architecture/overview' },
                 { text: 'JuiceFS 跨机存储架构', link: '/zh/architecture/juicefs-storage' },
+                { text: 'Cubestor 跨机存储架构', link: '/zh/architecture/cubestor-storage' },
+                { text: 'Cubestor 内部存储设计', link: '/zh/architecture/cubestor-internals' },
                 { text: 'CubeVS 网络模型', link: '/zh/architecture/network' }
               ]
             }
