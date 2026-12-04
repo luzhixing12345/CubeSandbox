@@ -22,6 +22,8 @@ else
 fi
 
 CONTAINER_NAME="${CUBE_CUBESTOR_JFS_CONTAINER_NAME:-cube-sandbox-cubestor-jfs}"
+CUBESTORD_IMAGE="${CUBE_CUBESTOR_CUBESTORD_IMAGE:-}"
+CUBESTORD_CONTAINER_NAME="${CUBE_CUBESTOR_CUBESTORD_CONTAINER_NAME:-cube-sandbox-cubestord}"
 MOUNT_PATH="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
 LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
 CACHE_DIR="${CUBE_CUBESTOR_CACHE_DIR:-/data/cubelet/cubestor-jfs-cache}"
@@ -39,9 +41,13 @@ NBD_PORT="${CUBE_CUBESTOR_NBD_PORT:-10809}"
 CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestord.ctl}"
 CUBESTORD_BIN="${CUBE_CUBESTOR_CUBESTORD_PATH:-/usr/local/bin/cubestord}"
 CUBESTORCLI_BIN="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
-# Keep in sync with the pidfile key written by write_cubestor_conf: stop may run
-# in a fresh shell and has no other way to find the daemon.
-CUBESTORD_PIDFILE="/run/cubestord.pid"
+# Keep runtime files under /run/cubestor so containerized cubestord only needs
+# a single dedicated bind mount instead of exposing host /run.
+CUBESTORD_RUN_DIR="/run/cubestor"
+# Keep in sync with the pidfile/stats-file keys written by write_cubestor_conf:
+# stop may run in a fresh shell and uses the pidfile in host-binary mode.
+CUBESTORD_PIDFILE="${CUBESTORD_RUN_DIR}/cubestord.pid"
+CUBESTORD_STATS_FILE="${CUBESTORD_RUN_DIR}/cubestord.stats"
 # cubestord and cubestorcli share this file: it carries the frontend
 # (nbd/nvme on loopback TCP), control-socket, local-dir and shared-dir, so
 # Cubelet's CLI invocations only run generic top-level commands.
@@ -50,7 +56,7 @@ CUBESTOR_CONF="${CUBE_CUBESTOR_CONFIG_PATH:-/usr/local/services/cubetoolbox/Cube
 # components' business logs instead of alone in /var/log, so operators have one
 # log root to look in. scripts/logrotate/cubesandbox rotates this exact path;
 # if it moves, the policy must move with it.
-CUBESTOR_LOG_FILE="/data/log/cubestor/cubestord.log"
+CUBESTOR_LOG_FILE="${CUBE_CUBESTOR_LOG_FILE:-/data/log/cubestor/cubestord.log}"
 READ_OPTS=""
 [[ " ${EXTRA_OPTS} " == *" --prefetch"* ]] || READ_OPTS+=" --prefetch 16"
 [[ " ${EXTRA_OPTS} " == *" --max-fuse-io"* ]] || READ_OPTS+=" --max-fuse-io 1M"
@@ -121,6 +127,11 @@ cleanup_nbd_devices() {
 # spin for its full 30s internal umount timeout and pushed the stop past
 # TimeoutStopSec.
 stop_cubestord() {
+  if [[ -n "${CUBESTORD_IMAGE}" ]]; then
+    docker stop --time 10 "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
+    [[ -n "${CUBESTORD_PID:-}" ]] && wait "${CUBESTORD_PID}" >/dev/null 2>&1 || true
+    return 0
+  fi
   local pid="${CUBESTORD_PID:-}"
   if [[ -z "${pid}" ]] && [[ -r "${CUBESTORD_PIDFILE}" ]]; then
     pid="$(cat "${CUBESTORD_PIDFILE}" 2>/dev/null)"
@@ -216,6 +227,19 @@ write_cubestor_conf() {
   local dir
   dir="$(dirname "${CUBESTOR_CONF}")"
   mkdir -p "${dir}"
+  local verify_crc_enabled=0
+  case "${CUBE_CUBESTOR_VERIFY_CRC:-false}" in
+    true|TRUE|1|yes|YES|on|ON) verify_crc_enabled=1 ;;
+    false|FALSE|0|no|NO|off|OFF|"") verify_crc_enabled=0 ;;
+    *) die "unsupported CUBE_CUBESTOR_VERIFY_CRC '${CUBE_CUBESTOR_VERIFY_CRC}' (expected true or false)" ;;
+  esac
+  local verify_policy="${CUBE_CUBESTOR_VERIFY_POLICY:-abort}"
+  if [[ "${verify_crc_enabled}" == "1" ]]; then
+    case "${verify_policy}" in
+      off|warn|error|abort|fence) ;;
+      *) die "unsupported CUBE_CUBESTOR_VERIFY_POLICY '${verify_policy}' (expected off, warn, error, abort, or fence)" ;;
+    esac
+  fi
   local tmp
   tmp="$(mktemp "${CUBESTOR_CONF}.XXXXXX")"
   {
@@ -224,11 +248,16 @@ write_cubestor_conf() {
 # Shared by cubestord and cubestorcli. Edit .one-click.env, not this file.
 [common]
 threads = ${CUBE_CUBESTOR_THREADS:-16}
-pidfile = /run/cubestord.pid
+pidfile = ${CUBESTORD_PIDFILE:-/run/cubestor/cubestord.pid}
 log-level = ${CUBE_CUBESTOR_LOG_LEVEL:-info}
 log-file = ${CUBESTOR_LOG_FILE}
-stats-file = /run/cubestord.stats
+stats-file = ${CUBESTORD_STATS_FILE:-/run/cubestor/cubestord.stats}
 control-socket = ${CONTROL_SOCKET}
+EOF
+    if [[ "${verify_crc_enabled}" == "1" ]]; then
+      printf 'verify-policy = %s\n' "${verify_policy}"
+    fi
+    cat <<EOF
 
 [frontend]
 EOF
@@ -322,7 +351,9 @@ do_start() {
   command -v docker >/dev/null 2>&1 || die "docker is not installed"
   command -v modprobe >/dev/null 2>&1 || die "modprobe is not installed"
   [[ -c /dev/fuse ]] || die "/dev/fuse is not available"
-  [[ -x "${CUBESTORD_BIN}" ]] || die "cubestord is not executable: ${CUBESTORD_BIN}"
+  if [[ -z "${CUBESTORD_IMAGE}" ]]; then
+    [[ -x "${CUBESTORD_BIN}" ]] || die "cubestord is not executable: ${CUBESTORD_BIN}"
+  fi
   [[ "${CACHE_SIZE_MB}" =~ ^[0-9]+$ ]] || die "CUBE_CUBESTOR_CACHE_SIZE_MB must be an integer"
 
   # Raise the descriptor limit for cubestord and its JuiceFS child. The unit
@@ -347,7 +378,7 @@ do_start() {
       die "unsupported CUBE_CUBESTOR_FRONTEND '${FRONTEND_TYPE}' (expected nbd or nvme)"
       ;;
   esac
-  mkdir -p "${LOCAL_DIR}" "${MOUNT_PATH}" "${CACHE_DIR}"
+  mkdir -p "${LOCAL_DIR}" "${MOUNT_PATH}" "${CACHE_DIR}" "${CUBESTORD_RUN_DIR}"
   # cubestord opens log-file with create(true) but does not create parents, and
   # an upgrade that only re-runs this script may predate the installer's
   # /data/log/cubestor entry.
@@ -401,9 +432,45 @@ do_start() {
   is_juicefs_mount || die "${MOUNT_PATH} is not a JuiceFS mount"
 
   [[ "${CONTROL_SOCKET}" == /* ]] && rm -f "${CONTROL_SOCKET}"
-  log "starting cubestord (frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET})"
-  "${CUBESTORD_BIN}" -c "${CUBESTOR_CONF}" &
-  CUBESTORD_PID=$!
+  if [[ -n "${CUBESTORD_IMAGE}" ]]; then
+    local log_dir ctl_dir nofile_soft nofile_hard
+    log_dir="$(dirname "${CUBESTOR_LOG_FILE}")"
+    local -a cubestord_mounts=(
+      --mount "type=bind,source=${LOCAL_DIR},target=${LOCAL_DIR}"
+      --mount "type=bind,source=${MOUNT_PATH},target=${MOUNT_PATH},bind-propagation=rslave"
+      --mount "type=bind,source=${CUBESTORD_RUN_DIR},target=${CUBESTORD_RUN_DIR}"
+      --mount "type=bind,source=${log_dir},target=${log_dir}"
+      --mount "type=bind,source=${CUBESTOR_CONF},target=${CUBESTOR_CONF},readonly"
+    )
+    if [[ "${CONTROL_SOCKET}" == /* ]]; then
+      ctl_dir="$(dirname "${CONTROL_SOCKET}")"
+      if [[ "${ctl_dir}" == "/run" || "${ctl_dir}" == "/var/run" || "${ctl_dir}" == "/" ]]; then
+        die "containerized cubestord refuses to bind-mount host '${ctl_dir}'; set CUBE_CUBESTOR_CONTROL_SOCKET=${CUBESTORD_RUN_DIR}/cubestord.ctl"
+      fi
+      if [[ "${ctl_dir}" != "${CUBESTORD_RUN_DIR}" ]]; then
+        cubestord_mounts+=(--mount "type=bind,source=${ctl_dir},target=${ctl_dir}")
+      fi
+    fi
+    nofile_soft="$(ulimit -Sn)"
+    nofile_hard="$(ulimit -Hn)"
+    [[ "${nofile_hard}" =~ ^[0-9]+$ ]] || nofile_hard="${nofile_soft}"
+    docker rm -f "${CUBESTORD_CONTAINER_NAME}" >/dev/null 2>&1 || true
+    log "starting cubestord container ${CUBESTORD_CONTAINER_NAME} (image=${CUBESTORD_IMAGE}, frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET}, nofile=${nofile_soft}:${nofile_hard})"
+    docker run --rm --name "${CUBESTORD_CONTAINER_NAME}" \
+      --network host \
+      --pid host \
+      --cap-drop ALL \
+      --security-opt no-new-privileges:true \
+      --ulimit "nofile=${nofile_soft}:${nofile_hard}" \
+      "${cubestord_mounts[@]}" \
+      "${CUBESTORD_IMAGE}" \
+      -c "${CUBESTOR_CONF}" &
+    CUBESTORD_PID=$!
+  else
+    log "starting cubestord (frontend=${FRONTEND_TYPE}, control=${CONTROL_SOCKET})"
+    "${CUBESTORD_BIN}" -c "${CUBESTOR_CONF}" &
+    CUBESTORD_PID=$!
+  fi
   for _ in $(seq 1 50); do
     if is_endpoint_ready "${CONTROL_SOCKET}"; then
       break

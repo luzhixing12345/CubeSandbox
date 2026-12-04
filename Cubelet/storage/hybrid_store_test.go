@@ -2175,3 +2175,32 @@ func TestCubestorFlushDeviceLightFlushesWithoutDetaching(t *testing.T) {
 		t.Fatalf("unexpected calls for unattached object: %v", *calls)
 	}
 }
+
+func TestCubestorCreateWithVerifyCRC(t *testing.T) {
+	t.Run("disabled_by_default", func(t *testing.T) {
+		store, calls := newFakeCubestorStore(t)
+		if _, err := store.create(context.Background(), "vol-no-crc", 1024*1024, cowKindSnapshot); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "create ") {
+			t.Fatalf("expected create call, got %v", *calls)
+		}
+		if strings.Contains((*calls)[0], "--verify") {
+			t.Fatalf("unexpected --verify when verifyCRC is false: %s", (*calls)[0])
+		}
+	})
+
+	t.Run("enabled_passes_verify_flag", func(t *testing.T) {
+		store, calls := newFakeCubestorStore(t)
+		store.verifyCRC = true
+		if _, err := store.create(context.Background(), "vol-with-crc", 1024*1024, cowKindSnapshot); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if len(*calls) == 0 || !strings.HasPrefix((*calls)[0], "create ") {
+			t.Fatalf("expected create call, got %v", *calls)
+		}
+		if !strings.Contains((*calls)[0], "--verify") {
+			t.Fatalf("expected --verify when verifyCRC is true, got: %s", (*calls)[0])
+		}
+	})
+}

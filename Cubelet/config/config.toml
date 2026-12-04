@@ -204,6 +204,8 @@ dynamic_config_path = "/usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.
     # and waits for object storage, so it scales with dirty data and bandwidth
     # rather than staying in the millisecond range.
     sync_timeout_ms = 300000
+    # Enable per-page CRC32C checksums on newly created volumes (--verify).
+    verify_crc = false
 
     # Only needed when switching back to the legacy ext4 / raw / reflink-pool
     # backend: change storage_backend to the corresponding value (e.g. "ext4")

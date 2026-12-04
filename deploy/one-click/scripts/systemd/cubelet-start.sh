@@ -40,7 +40,8 @@ write_cubelet_cubestor_config \
   "${ONE_CLICK_ENABLE_CUBESTOR:-0}" \
   "${CUBE_CUBESTOR_CONFIG_PATH:-${TOOLBOX_ROOT}/Cubelet/config/cubestor.conf}" \
   "${CUBE_CUBESTOR_COMMAND_TIMEOUT_MS:-}" \
-  "${CUBE_CUBESTOR_SYNC_TIMEOUT_MS:-}"
+  "${CUBE_CUBESTOR_SYNC_TIMEOUT_MS:-}" \
+  "${CUBE_CUBESTOR_VERIFY_CRC:-false}"
 mkdir -p \
   "${TOOLBOX_ROOT}/cube-vs/network" \
   "${TOOLBOX_ROOT}/cube-snapshot" \

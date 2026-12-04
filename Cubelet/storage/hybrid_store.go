@@ -85,6 +85,7 @@ type HybridStore struct {
 	// from timeout: publishing copies dirty pages to object storage and takes
 	// minutes, while metadata commands must fail fast.
 	syncTimeout time.Duration
+	verifyCRC   bool
 	run         cubestorCommandRunner
 
 	devMu        sync.Mutex
@@ -240,6 +241,7 @@ func newCubestorStore(cfg *Config) (*HybridStore, error) {
 		sharedDir:       filepath.Clean(sharedDir),
 		timeout:         timeout,
 		syncTimeout:     syncTimeout,
+		verifyCRC:       h.VerifyCRC,
 		run:             runCubestorCommand,
 		ownedDevice:     make(map[string]string),
 	}, nil
@@ -344,8 +346,11 @@ func (s *HybridStore) create(ctx context.Context, name string, sizeBytes uint64,
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("stat cubestor object %s: %w", name, err)
 	}
-	if _, err := s.command(ctx, "create", "--size", strconv.FormatUint(sizeBytes, 10),
-		"--name", name); err != nil {
+	createArgs := []string{"create", "--size", strconv.FormatUint(sizeBytes, 10), "--name", name}
+	if s.verifyCRC {
+		createArgs = append(createArgs, "--verify")
+	}
+	if _, err := s.command(ctx, createArgs...); err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return nil, fmt.Errorf("%w: name=%s kind=%s", ErrCowObjectAlreadyExists, name, kind)
 		}
