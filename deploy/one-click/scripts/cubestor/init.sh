@@ -69,8 +69,8 @@ start_local_redis_if_configured() {
   die "dedicated Cubestor Redis did not become ready; check docker logs ${container}"
 }
 
-image_int="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
-image_cn="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
+image_int="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
+image_cn="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
 if [[ -n "${CUBE_CUBESTOR_JFS_IMAGE:-}" ]]; then
   image="${CUBE_CUBESTOR_JFS_IMAGE}"
 elif [[ "${MIRROR:-}" == "cn" ]]; then

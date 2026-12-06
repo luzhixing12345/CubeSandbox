@@ -14,7 +14,6 @@ Cubestor 跨机存储方案目前处于 Preview 预览阶段，配置项、部�
 
 > - 性能基准见 [Cubestor 多节点性能基准测试报告](/zh/blog/posts/2026-12-04-cubesandbox-cubestor-perf-benchmark)。
 > - Cubestor 跨机存储架构设计见 [Cubestor 跨机存储架构](/zh/architecture/cubestor-storage)。
-> - Cubestor 内部存储与数据面设计见 [Cubestor 内部存储设计](/zh/architecture/cubestor-internals)。
 
 ## 前置条件
 
@@ -64,6 +63,10 @@ ONE_CLICK_ENABLE_CUBESTOR=1
 ```
 
 2. 在控制节点初始化 Cubestor 专用 JuiceFS 卷（**全集群只需执行一次**）：
+
+> 初始化默认使用控制节点上的 Redis 和 MinIO 作为元数据引擎和对象存储
+> 
+> 如需生产使用请参考[更换元数据/对象存储](#更换元数据-对象存储)再执行 init.sh
 
 ```bash
 sudo /usr/local/services/cubetoolbox/scripts/cubestor/init.sh
@@ -162,6 +165,10 @@ CUBE_CUBESTOR_SECRET_KEY="<COS-SecretKey>"
 随后按[控制节点初始化](#控制节点初始化)与[计算节点初始化](#计算节点初始化)流程执行 `init.sh`（仅控制节点）与 `mount.sh`（所有节点）。
 
 > 目前不支持将已有数据从对象存储 A 直接热切换到对象存储 B，建议在初始化集群时就确定目标对象存储。
+
+## K8s 安装部署
+
+Cubestor 的 Kubernetes 部署文档尚未补齐；在此之前可参考上文 one-click 流程，或按 [混合部署](/zh/guide/hybrid-deploy) 中的 Helm values 在各计算节点把同一 JuiceFS 卷挂载到 `CUBE_CUBESTOR_SHARE_DIR`。
 
 ## 配置说明
 
@@ -333,5 +340,5 @@ sudo xfs_io -c stat /data/cubelet/storage/cubestor/local | grep projid
 ```
 
 - 用量接近 hard limit：调大 `CUBE_CUBESTOR_LOCAL_QUOTA` 后重启 `cube-sandbox-cubestor.service`，或先执行 `cubestorcli reclaim --level 2` 腾出本地空间。
-- 完全没看到 `Local quota` / project 号是 `0`：文件系统未以 `prjquota` 挂载，按[本地层容量配额](#本地层容量配额)改 `fstab` 后重挂。
+- 完全没看到 `Local quota` / project 号是 `0`：文件系统未以 `prjquota` 挂载，按 [local 磁盘回收策略](#local-磁盘回收策略) 改 `fstab` 后重挂。
 - 想临时解除上限：设 `CUBE_CUBESTOR_LOCAL_QUOTA=0` 并重启服务（已有配额条目会保留但不再调整，需要彻底移除时用 `xfs_quota -x -c 'limit -p bhard=0 4242' "$(findmnt -rn -T /data/cubelet/storage/cubestor/local -o TARGET)"`）。

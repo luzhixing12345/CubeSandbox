@@ -22,7 +22,7 @@ action="${1:-mount}"
 case "${action}" in mount|unmount) ;; *) die "usage: $0 [mount|unmount]" ;; esac
 
 local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-share_dir="${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}"
+share_dir="${CUBE_CUBESTOR_SHARE_DIR:-/data/cubelet/storage/cubestor/share}"
 # Readiness is the cubestord control endpoint written into cubestor.conf
 # (control-socket), not a data-plane socket. Cubelet reads the same value from
 # that file, so config_path there is what actually matters.

@@ -102,7 +102,7 @@
 | 镜像 | 默认引用 | `.env` 覆盖变量 | 说明 |
 | --- | --- | --- | --- |
 | cube-egress | `cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cube-egress:<tag>` | `CUBE_SANDBOX_CUBE_EGRESS_IMAGE` | **必需**（出口透明代理运行在每个计算节点） |
-| JuiceFS mount | `cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1` | `CUBE_JFS_IMAGE` | 仅当 `ONE_CLICK_ENABLE_JFS=1` 时需要；`MIRROR=cn` 时默认走 `-cn` 域名 |
+| JuiceFS mount | `cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2` | `CUBE_JFS_IMAGE` | 仅当 `ONE_CLICK_ENABLE_JFS=1` 时需要；`MIRROR=cn` 时默认走 `-cn` 域名 |
 
 > **查询精确版本 `<tag>` / `<release>`：** 先在准备机或目标机解压部署包，在解压后的根目录执行：
 >

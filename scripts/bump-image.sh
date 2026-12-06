@@ -102,7 +102,7 @@ edit_expr() {
 		deploy/one-click/install.sh | \
 		deploy/one-click/scripts/systemd/cubestor-mount.sh)
 		# Only rewrite cubestord:<semver>; leave third-party image pins (such as
-		# juicefs:ce-v1.4.1) untouched.
+		# juicefs:ce-v1.4.2) untouched.
 		echo "s{(cubestord:)${PERL_SEMVER}}{\$1\$ENV{VER}}g"
 		;;
 	deploy/one-click/terraform/tencentcloud/variables.tf)

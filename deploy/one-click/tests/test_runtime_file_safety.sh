@@ -1242,9 +1242,8 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${env_example}" 'CUBE_CUBESTOR_MOUNT_OPTS=--writeback=false'
   assert_contains "${mount_sh}" 'Cubestor requires JuiceFS writeback disabled'
   # Upgrade merge migrates host-binary cubestord defaults to container defaults,
-  # updates old official TCR tags, drops CUBE_CUBESTOR_CUBESTORD_PATH and
-  # CUBE_CUBESTOR_REMOTE_DIR, migrates custom remote-dir overrides to
-  # CUBE_CUBESTOR_SHARE_DIR, and keeps custom operator images intact.
+  # updates old official TCR tags, drops CUBE_CUBESTOR_CUBESTORD_PATH, and keeps
+  # custom operator images intact.
   local old_env="${TMP_DIR}/cubestor-old.env"
   local merged_env="${TMP_DIR}/cubestor-merged.env"
   local merged_diff="${TMP_DIR}/cubestor-merged.diff"
@@ -1252,22 +1251,16 @@ test_cubestor_release_and_runtime_wiring() {
 CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestord.ctl
 CUBE_CUBESTOR_CUBESTORD_PATH=/usr/local/bin/cubestord
 CUBE_CUBESTOR_CUBESTORD_IMAGE=
-CUBE_CUBESTOR_REMOTE_DIR=/data/cubelet/storage/cubestor/remote
 EOF
   merge_env_three_way "${env_example}" "${old_env}" "" "" "${merged_env}" "${merged_diff}" 2>/dev/null
   assert_contains "${merged_env}" 'CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestor/cubestord.ctl'
   assert_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
   assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_PATH'
-  assert_contains "${merged_env}" 'CUBE_CUBESTOR_SHARE_DIR=/data/cubelet/storage/cubestor/share'
-  assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_REMOTE_DIR'
   cat > "${old_env}" <<'EOF'
 CUBE_CUBESTOR_CUBESTORD_IMAGE=my-registry.internal/cubestord:custom
-CUBE_CUBESTOR_REMOTE_DIR=/mnt/custom-cubestor-share
 EOF
   merge_env_three_way "${env_example}" "${old_env}" "" "" "${merged_env}" "${merged_diff}" 2>/dev/null
   assert_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=my-registry.internal/cubestord:custom'
-  assert_contains "${merged_env}" 'CUBE_CUBESTOR_SHARE_DIR=/mnt/custom-cubestor-share'
-  assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_REMOTE_DIR'
   local cubestor_unit="${ONE_CLICK_DIR}/systemd/cube-sandbox-cubestor.service"
   assert_contains "${cubestor_unit}" 'grep -qx "fuse.juicefs"'
   assert_not_contains "${cubestor_unit}" 'test "$(findmnt'
@@ -1281,7 +1274,6 @@ EOF
   assert_contains "${env_example}" 'CUBE_JFS_MOUNT_PATH=/data/cubelet/storage/jfs'
   assert_contains "${env_example}" 'CUBE_CUBESTOR_LOCAL_DIR=/data/cubelet/storage/cubestor/local'
   assert_contains "${env_example}" 'CUBE_CUBESTOR_SHARE_DIR=/data/cubelet/storage/cubestor/share'
-  assert_not_contains "${env_example}" 'CUBE_CUBESTOR_REMOTE_DIR='
   # An upgrade replaces config.toml, so Cubelet's own start path must re-apply
   # cow.cubestor from .one-click.env; otherwise a working Cubestor backend silently
   # comes back disabled ("cubestor storage is not configured").

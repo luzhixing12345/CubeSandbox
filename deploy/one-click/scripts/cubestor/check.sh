@@ -189,7 +189,7 @@ set +a
   || die "set ONE_CLICK_ENABLE_CUBESTOR=1 in ${ENV_FILE}"
 
 local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-share_dir="${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}"
+share_dir="${CUBE_CUBESTOR_SHARE_DIR:-/data/cubelet/storage/cubestor/share}"
 frontend="${CUBE_CUBESTOR_FRONTEND:-nvme}"
 control_socket="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 cubestorcli="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
@@ -274,9 +274,9 @@ if [[ -n "${CUBE_CUBESTOR_META_URL:-}" ]]; then
   image="${CUBE_CUBESTOR_JFS_IMAGE:-}"
   if [[ -z "${image}" ]]; then
     if [[ "${MIRROR:-}" == "cn" ]]; then
-      image="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
+      image="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
     else
-      image="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
+      image="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
     fi
   fi
   if command -v docker >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then

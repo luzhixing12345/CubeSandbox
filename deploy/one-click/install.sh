@@ -2043,8 +2043,8 @@ CUBE_JFS_SECRET_KEY="${CUBE_JFS_SECRET_KEY:-}"
 #   3. default    -> cube-sandbox-int.tencentcloudcr.com
 # MIRROR is validated further down; use the tolerant form here so a bad value
 # still reaches that check instead of silently selecting int.
-CUBE_JFS_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
-CUBE_JFS_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.1"
+CUBE_JFS_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
+CUBE_JFS_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2"
 if [[ -n "${CUBE_JFS_IMAGE:-}" ]]; then
   :
 elif [[ "${MIRROR:-}" == "cn" ]]; then
@@ -2101,7 +2101,7 @@ CUBE_CUBESTOR_ACCESS_KEY="${CUBE_CUBESTOR_ACCESS_KEY:-}"
 CUBE_CUBESTOR_SECRET_KEY="${CUBE_CUBESTOR_SECRET_KEY:-}"
 CUBE_CUBESTOR_JFS_IMAGE="${CUBE_CUBESTOR_JFS_IMAGE:-${CUBE_JFS_IMAGE}}"
 CUBE_CUBESTOR_JFS_CONTAINER_NAME="${CUBE_CUBESTOR_JFS_CONTAINER_NAME:-cube-sandbox-cubestor-jfs}"
-CUBE_CUBESTOR_SHARE_DIR="${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}"
+CUBE_CUBESTOR_SHARE_DIR="${CUBE_CUBESTOR_SHARE_DIR:-/data/cubelet/storage/cubestor/share}"
 CUBE_CUBESTOR_LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
 # Local-layer cap enforced with an XFS project quota (see scripts/common/
 # cubestor_quota.sh). Kept as a size string because 20G/20480M/20GiB are all
@@ -2684,7 +2684,6 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_SECRET_KEY" "${CUBE_CUBESTOR_
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_IMAGE" "${CUBE_CUBESTOR_JFS_IMAGE}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_JFS_CONTAINER_NAME" "${CUBE_CUBESTOR_JFS_CONTAINER_NAME}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_SHARE_DIR" "${CUBE_CUBESTOR_SHARE_DIR}"
-remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_REMOTE_DIR"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_DIR" "${CUBE_CUBESTOR_LOCAL_DIR}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA" "${CUBE_CUBESTOR_LOCAL_QUOTA}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID" "${CUBE_CUBESTOR_LOCAL_QUOTA_PROJECT_ID}"

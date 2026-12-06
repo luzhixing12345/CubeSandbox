@@ -34,7 +34,7 @@ write_cubelet_jfs_config \
 write_cubelet_cubestor_config \
   "${CUBELET_CONFIG}" \
   "${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}" \
-  "${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}" \
+  "${CUBE_CUBESTOR_SHARE_DIR:-/data/cubelet/storage/cubestor/share}" \
   "${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}" \
   "${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}" \
   "${ONE_CLICK_ENABLE_CUBESTOR:-0}" \
