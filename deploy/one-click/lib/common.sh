@@ -2487,6 +2487,8 @@ DEPRECATED_KEYS = {
     # cubestord now runs as a Docker container image (CUBE_CUBESTOR_CUBESTORD_IMAGE);
     # the old host binary path knob is obsolete.
     "CUBE_CUBESTOR_CUBESTORD_PATH",
+    # Renamed to CUBE_CUBESTOR_SHARE_DIR (default /data/cubelet/storage/cubestor/share).
+    "CUBE_CUBESTOR_REMOTE_DIR",
     # Build-machine knobs used to live in env.example and could leak into
     # .one-click.env. They now live in build.env.example and are unused at
     # install/runtime, so drop them on upgrade instead of keeping them extra.
@@ -2544,6 +2546,7 @@ LEGACY_CUBE_PROXY_IMAGE_TAG_DEFAULT = "cube-proxy:one-click"
 LEGACY_CUBESTORD_TCR_IMAGE_RE = re.compile(
     r"^cube-sandbox-(?:int|cn)\.tencentcloudcr\.com/cube-sandbox/cubestord:v[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.]+)?$"
 )
+LEGACY_CUBESTOR_REMOTE_DIR_DEFAULT = "/data/cubelet/storage/cubestor/remote"
 
 
 def normalize_legacy_value(key, val, tmpl_val):
@@ -2572,6 +2575,20 @@ preserved = []
 explicit = []
 migrated_legacy = []
 dropped = []
+
+# Migrate a customized CUBE_CUBESTOR_REMOTE_DIR into CUBE_CUBESTOR_SHARE_DIR
+# before iterating the template. The old default .../cubestor/remote is NOT
+# migrated so upgrades adopt the new .../cubestor/share default.
+legacy_cubestor_remote_dir = old_values.get("CUBE_CUBESTOR_REMOTE_DIR", "").strip().strip('"').strip("'")
+if (legacy_cubestor_remote_dir
+        and legacy_cubestor_remote_dir != LEGACY_CUBESTOR_REMOTE_DIR_DEFAULT
+        and "CUBE_CUBESTOR_SHARE_DIR" not in old_values):
+    old_values["CUBE_CUBESTOR_SHARE_DIR"] = old_values["CUBE_CUBESTOR_REMOTE_DIR"]
+    migrated_legacy.append((
+        "CUBE_CUBESTOR_REMOTE_DIR",
+        old_values["CUBE_CUBESTOR_REMOTE_DIR"],
+        "CUBE_CUBESTOR_SHARE_DIR=%s" % old_values["CUBE_CUBESTOR_REMOTE_DIR"],
+    ))
 
 out_lines = []
 template = read_lines(new_example)

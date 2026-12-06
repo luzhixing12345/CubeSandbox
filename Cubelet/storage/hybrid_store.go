@@ -215,7 +215,7 @@ func newCubestorStore(cfg *Config) (*HybridStore, error) {
 		sharedDir = parsedCfg.SharedDir
 	}
 	if sharedDir == "" {
-		sharedDir = filepath.Join(stripStoragePluginDataDir(cfg.DataPath), cow.BackendCubestor, "remote")
+		sharedDir = filepath.Join(stripStoragePluginDataDir(cfg.DataPath), cow.BackendCubestor, "share")
 		if err := checkJFSMount(sharedDir); err != nil {
 			return nil, fmt.Errorf("cubestor shared storage is not mounted: %w", err)
 		}

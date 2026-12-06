@@ -72,7 +72,7 @@ value_of() {
 
 apply() {
   # args: CONFIG_PATH CMD_TIMEOUT SYNC_TIMEOUT
-  write_cubelet_cubestor_config "$1" /new/local /new/remote \
+  write_cubelet_cubestor_config "$1" /new/local /new/share \
     /usr/local/bin/cubestorcli /run/cubestord.ctl 1 /new/cubestor.conf "$2" "$3"
 }
 
@@ -121,7 +121,7 @@ cfg="${TMP_DIR}/others.toml"
 seed_config "${cfg}"
 apply "${cfg}" 30000 300000
 [[ "$(value_of local_dir "${cfg}")" == '"/new/local"' ]] || fail "local_dir not rewritten"
-[[ "$(value_of shared_dir "${cfg}")" == '"/new/remote"' ]] || fail "shared_dir not rewritten"
+[[ "$(value_of shared_dir "${cfg}")" == '"/new/share"' ]] || fail "shared_dir not rewritten"
 [[ "$(value_of enable "${cfg}")" == "true" ]] || fail "enable not rewritten"
 
 echo

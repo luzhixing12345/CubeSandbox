@@ -192,7 +192,7 @@ dynamic_config_path = "/usr/local/services/cubetoolbox/Cubelet/dynamicconf/conf.
     # is readable its control-socket wins.
     socket_path = "/run/cubestor/cubestord.ctl"
     local_dir = "/data/cubelet/storage/cubestor/local"
-    # Empty uses <data_path>/cubestor/remote. This path is independent of the
+    # Empty uses <data_path>/cubestor/share. This path is independent of the
     # existing cow.jfs backend and must itself be a JuiceFS mount rather than
     # an ordinary directory on the local data disk.
     shared_dir = ""

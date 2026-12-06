@@ -246,7 +246,7 @@ write_cubelet_jfs_config() {
 # scripts/systemd/cubestor-mount.sh configures cubestor too, but a package upgrade replaces
 # config.toml wholesale, so every Cubelet start must re-apply the desired state
 # from .one-click.env exactly like cow.jfs does. An empty SHARED_DIR is left
-# empty on purpose: Cubelet then resolves <data_path>/cubestor/remote itself.
+# empty on purpose: Cubelet then resolves <data_path>/cubestor/share itself.
 # CONFIG_FILE is the cubestor.conf shared by cubestord and cubestorcli; it is
 # what lets Cubelet's CLI calls omit --unix/--local-dir/--shared-dir.
 # An empty COMMAND_TIMEOUT_MS / SYNC_TIMEOUT_MS / VERIFY_CRC leaves the existing

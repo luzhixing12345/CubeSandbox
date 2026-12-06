@@ -286,8 +286,8 @@ func isCubestorBackend(backend string) bool {
 }
 
 // CubestorSharedRoot is the shared root for cubestor package metadata. It is
-// the shared remote directory itself: snapshots and pause-snapshots live
-// directly under the mount point. It must live on the shared remote directory,
+// the shared directory itself: snapshots and pause-snapshots live
+// directly under the mount point. It must live on the shared directory,
 // not on the local XFS, so every node resolves the same template catalog.
 func CubestorSharedRoot() string {
 	var cfg *Config
@@ -317,5 +317,5 @@ func (c *Config) cubestorSharedDir() string {
 	if strings.TrimSpace(dataPath) == "" {
 		dataPath = filepath.Join(constants.CubeConfigBasePath, "storage")
 	}
-	return filepath.Join(filepath.Clean(dataPath), cow.BackendCubestor, "remote")
+	return filepath.Join(filepath.Clean(dataPath), cow.BackendCubestor, "share")
 }

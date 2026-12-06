@@ -39,7 +39,7 @@ weight: 0
 
 ### 2.2 部署拓扑
 
-`c1` 运行 CubeSandbox 控制面、Cubestor 专用 Redis、MinIO 以及一个计算节点 Cubelet；`c2` 与 `c3` 作为计算节点连接 `c1`。每台节点本地运行 `cubestord`，向上通过回环 **NVMe** 或 **NBD** 向内核暴露块设备，向下以 overlay 方式管理本地 XFS 目录（`local`）与共享层挂载点（`remote`）。
+`c1` 运行 CubeSandbox 控制面、Cubestor 专用 Redis、MinIO 以及一个计算节点 Cubelet；`c2` 与 `c3` 作为计算节点连接 `c1`。每台节点本地运行 `cubestord`，向上通过回环 **NVMe** 或 **NBD** 向内核暴露块设备，向下以 overlay 方式管理本地 XFS 目录（`local`）与共享层挂载点（`share`）。
 
 ```mermaid
 flowchart TB
@@ -48,7 +48,7 @@ flowchart TB
         CONTROL["CubeMaster / CubeOps / CubeProxy"]
         C1LET["Cubelet"] --> D1["cubestord (NVMe 或 NBD)"]
         D1 --> L1["local (XFS)"]
-        D1 --> R1["remote (JuiceFS)"]
+        D1 --> R1["share (JuiceFS)"]
         CUBE_STORE["MySQL / Cube Redis"]
         META["Cubestor Redis :6381"]
         OBJECT["MinIO :9000<br/>bucket: cubestor"]
@@ -60,13 +60,13 @@ flowchart TB
     subgraph C2["c2 · 计算节点 / 测试源节点"]
         C2LET["Cubelet"] --> D2["cubestord<br/>NVMe / NBD"]
         D2 --> L2["local (XFS)"]
-        D2 --> R2["remote (JuiceFS)"]
+        D2 --> R2["share (JuiceFS)"]
     end
 
     subgraph C3["c3 · 计算节点 / 跨节点目标"]
         C3LET["Cubelet"] --> D3["cubestord<br/>NVMe / NBD"]
         D3 --> L3["local (XFS)"]
-        D3 --> R3["remote (JuiceFS)"]
+        D3 --> R3["share (JuiceFS)"]
     end
 
     VOLUME[("共享层 JuiceFS volume<br/>cubestor")]

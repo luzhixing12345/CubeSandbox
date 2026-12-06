@@ -3,7 +3,7 @@
 Cubestor 是一个专为沙箱设计的跨机存储后端服务，通过分层的设计兼顾运行时性能与存储容量，它把读写拆成两层：
 
 - **本地读写层（`local`）**：位于宿主机本地数据盘，承接沙箱运行时的所有写入和热数据读取，保证接近本地盘的 I/O 性能。
-- **共享基线层（`shared`）**：通过 JuiceFS 实现模板/快照的跨节点共享，对接远端共享存储；
+- **共享基线层（`share`）**：通过 JuiceFS 实现模板/快照的跨节点共享，对接远端共享存储；
   > Cubestor 支持各种类型的存储后端，包括文件系统/对象存储/块存储等等，可以通过 **C ABI `.so` 插件**或 **gRPC** 对接其他文件系统以及非文件系统的共享存储。
 
 ::: warning 预览版
@@ -109,11 +109,11 @@ JuiceFS volume
   Used space:     8.6 TiB
 
 Active client sessions
-  SID  CLIENT HOST   REPORTED ADDRESSES  MOUNT PATH                             MOUNT TIME
-  ---  ------------  ------------------  -------------------------------------  ------------------------------
-  49   ed85d68ceee4  172.17.0.2          /data/cubelet/storage/cubestor/remote  2026-12-02T05:15:36.66075283Z
-  47   b556a2193863  172.17.0.3          /data/cubelet/storage/cubestor/remote  2026-12-02T05:15:23.404114799Z
-  48   714102171f00  172.17.0.2          /data/cubelet/storage/cubestor/remote  2026-12-02T05:15:30.324340875Z
+  SID  CLIENT HOST   REPORTED ADDRESSES  MOUNT PATH                            MOUNT TIME
+  ---  ------------  ------------------  ------------------------------------  ------------------------------
+  49   ed85d68ceee4  172.17.0.2          /data/cubelet/storage/cubestor/share  2026-12-02T05:15:36.66075283Z
+  47   b556a2193863  172.17.0.3          /data/cubelet/storage/cubestor/share  2026-12-02T05:15:23.404114799Z
+  48   714102171f00  172.17.0.2          /data/cubelet/storage/cubestor/share  2026-12-02T05:15:30.324340875Z
 ```
 
 检查通过后，创建模板时指定 `--backend cubestor` 即可使用 Cubestor 后端：
@@ -178,6 +178,7 @@ sudo systemctl restart cube-sandbox-cubestor cube-sandbox-cubelet
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `CUBE_CUBESTOR_LOCAL_DIR` | `/data/cubelet/storage/cubestor/local` | 本地读写层目录 |
+| `CUBE_CUBESTOR_SHARE_DIR` | `/data/cubelet/storage/cubestor/share` | 共享层 JuiceFS 挂载目录 |
 | `CUBE_CUBESTOR_CACHE_DIR` | `/data/cubelet/cubestor-jfs-cache` | Cubestor 专用 JuiceFS 读缓存目录 |
 | `CUBE_CUBESTOR_CACHE_SIZE_MB` | `102400`（100 GiB） | 读缓存大小上限 |
 
@@ -187,7 +188,7 @@ cubestor 的存储相关目录有三个
 /data/cubelet/storage/cubestor/
 ├── local/                    # 本地可写层
 │   └── tpl-xxx-rootfs/memory # 模板基线（rootfs/memory）
-├── remote/                   # 共享层 JuiceFS 挂载点
+├── share/                    # 共享层 JuiceFS 挂载点
 │   └── tpl-xxx-rootfs/memory # 卷镜像基线（rootfs/memory）
 
 /data/cubelet/cubestor-jfs-cache/  # Cubestor 专用 JuiceFS 读缓存目录
@@ -195,7 +196,7 @@ cubestor 的存储相关目录有三个
 ```
 
 - local 目录为本地读写层，作为远端存储的本地缓存
-- remote 目录挂载为 JuiceFS，对接远端存储，不实际存储数据
+- share 目录挂载为 JuiceFS，对接远端存储，不实际存储数据
 - cubestor-jfs-cache 目录为 juicefs 读缓存目录，默认限额 100 GiB
 
 其中 **local 目录决定了沙箱运行时的性能**，沙箱运行时所有写入与热数据读取都发生在 local 目录。**建议将 local 目录放在大容量高性能的 XFS 数据盘上**。
@@ -216,6 +217,10 @@ local 目录用于远程存储的本地缓存，随着 cube 沙箱的日常使�
 | `CUBE_CUBESTOR_RECLAIM_INTERVAL` | `60` | 守护进程回收线程的巡检周期（秒，必须 `> 0`） |
 
 > local 目录配额依赖 xfs 的能力（`xfs_quota`），需要文件系统以 `prjquota` 挂载。
+>
+> ```bash
+> findmnt -T /data/cubelet/storage/cubestor/local -o TARGET,SOURCE,FSTYPE,OPTIONS
+> ```
 
 > 如果回收启动后相关资源都在使用无法被回收到 `CUBE_CUBESTOR_RECLAIM_HIGH` 水位线则会停止本轮回收直到下一轮回收启动。
 
@@ -279,7 +284,7 @@ docker logs cube-sandbox-cubestor-redis
 - **`modprobe nvme-tcp` / `modprobe nbd` 失败**：宿主机内核缺少 `nvme-tcp` 或 `nbd` 模块。
 - **`Cubestor requires JuiceFS writeback disabled`**：`CUBE_CUBESTOR_MOUNT_OPTS` 误开了 `--writeback`，需保持 `--writeback=false`。
 - **JuiceFS 挂载失败**：检查 `/dev/fuse`、Docker 服务状态、以及各节点的 `CUBE_CUBESTOR_META_URL` / `CUBE_CUBESTOR_META_PASSWORD` / 对象存储凭证是否一致。
-- **`... is not a JuiceFS mount`**：`CUBE_CUBESTOR_REMOTE_DIR` 已存在但已被占用或挂载点被覆盖，先 `mount.sh unmount` 再重试。
+- **`... is not a JuiceFS mount`**：`CUBE_CUBESTOR_SHARE_DIR` 已存在但已被占用或挂载点被覆盖，先 `mount.sh unmount` 再重试。
 
 ### Cubelet 报 `cubestor storage is not configured`
 
@@ -310,7 +315,7 @@ sudo /usr/local/services/cubetoolbox/scripts/systemd/cubestor-mount.sh cleanup-s
 
 快照或暂停创建成功后，Cubelet 会在后台执行 `cubestorcli sync` 将本地增量合并进共享层，完成后 `remote_status` 才会变为 `ready`。可排查：
 - 查看源节点 Cubelet 日志中 `cubestor publish` 相关报错；
-- 检查共享层挂载状态（`findmnt /data/cubelet/storage/cubestor/remote`）与对象存储带宽/连通性；
+- 检查共享层挂载状态（`findmnt /data/cubelet/storage/cubestor/share`）与对象存储带宽/连通性；
 - 检查是否配置了过低的 `CUBE_CUBESTOR_SYNC_BANDWIDTH` / `CUBE_CUBESTOR_SYNC_IOPS` 限速。
 
 ### 模板/快照远端只有 2 MiB

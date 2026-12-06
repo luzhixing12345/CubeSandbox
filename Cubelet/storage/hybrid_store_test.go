@@ -638,7 +638,7 @@ func TestNewCubestorStoreDefaultsToLocalAndMountedShared(t *testing.T) {
 	if store.localDir != filepath.Join(root, "cubestor", "local") {
 		t.Fatalf("localDir=%q", store.localDir)
 	}
-	if store.sharedDir != filepath.Join(root, "cubestor", "remote") {
+	if store.sharedDir != filepath.Join(root, "cubestor", "share") {
 		t.Fatalf("sharedDir=%q", store.sharedDir)
 	}
 	if checked != store.sharedDir {

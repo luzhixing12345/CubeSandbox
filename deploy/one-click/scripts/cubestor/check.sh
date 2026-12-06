@@ -189,7 +189,7 @@ set +a
   || die "set ONE_CLICK_ENABLE_CUBESTOR=1 in ${ENV_FILE}"
 
 local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+share_dir="${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}"
 frontend="${CUBE_CUBESTOR_FRONTEND:-nvme}"
 control_socket="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 cubestorcli="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
@@ -214,8 +214,8 @@ trap cleanup EXIT
   || die "ONE_CLICK_ENABLE_CUBESTOR is not enabled"
 systemctl is-active --quiet cube-sandbox-cubestor.service \
   || die "cube-sandbox-cubestor.service is not active"
-findmnt -rn -T "${remote_dir}" -o FSTYPE | grep -qx 'fuse.juicefs' \
-  || die "${remote_dir} is not a JuiceFS mount"
+findmnt -rn -T "${share_dir}" -o FSTYPE | grep -qx 'fuse.juicefs' \
+  || die "${share_dir} is not a JuiceFS mount"
 [[ "$(findmnt -rn -T "${local_dir}" -o FSTYPE)" == "xfs" ]] \
   || die "${local_dir} is not backed by XFS"
 # A requested quota that is silently missing is the failure this check exists to
@@ -268,7 +268,7 @@ echo "Cubestor backend"
 echo "  Frontend:        ${frontend}"
 echo "  Control endpoint: ${control_socket}"
 echo "  Config:          ${cubestor_conf}"
-echo "  Shared mount:    ${remote_dir}"
+echo "  Shared mount:    ${share_dir}"
 echo "  Meta engine:     ${CUBE_CUBESTOR_META_URL:-<unknown>}"
 if [[ -n "${CUBE_CUBESTOR_META_URL:-}" ]]; then
   image="${CUBE_CUBESTOR_JFS_IMAGE:-}"

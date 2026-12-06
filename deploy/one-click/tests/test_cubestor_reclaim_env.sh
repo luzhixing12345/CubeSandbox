@@ -37,11 +37,11 @@ eval "${conf_src}"
 # Variables mount.sh derives before it calls write_cubestor_conf.
 setup() {
   export CUBE_CUBESTOR_LOCAL_DIR="${TMP_DIR}/local"
-  export CUBE_CUBESTOR_REMOTE_DIR="${TMP_DIR}/remote"
+  export CUBE_CUBESTOR_SHARE_DIR="${TMP_DIR}/share"
   export CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestord.ctl
   CUBESTOR_CONF="${TMP_DIR}/cubestor.conf"
   LOCAL_DIR="${CUBE_CUBESTOR_LOCAL_DIR}"
-  MOUNT_PATH="${CUBE_CUBESTOR_REMOTE_DIR}"
+  MOUNT_PATH="${CUBE_CUBESTOR_SHARE_DIR}"
   CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET}"
   # Top-level constant in mount.sh; the generated conf's log-file line reads it.
   CUBESTOR_LOG_FILE=/data/log/cubestor/cubestord.log

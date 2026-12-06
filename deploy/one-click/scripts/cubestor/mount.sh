@@ -22,7 +22,7 @@ action="${1:-mount}"
 case "${action}" in mount|unmount) ;; *) die "usage: $0 [mount|unmount]" ;; esac
 
 local_dir="${CUBE_CUBESTOR_LOCAL_DIR:-/data/cubelet/storage/cubestor/local}"
-remote_dir="${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/remote}"
+share_dir="${CUBE_CUBESTOR_SHARE_DIR:-${CUBE_CUBESTOR_REMOTE_DIR:-/data/cubelet/storage/cubestor/share}}"
 # Readiness is the cubestord control endpoint written into cubestor.conf
 # (control-socket), not a data-plane socket. Cubelet reads the same value from
 # that file, so config_path there is what actually matters.
@@ -33,7 +33,7 @@ cubestor_conf="${CUBE_CUBESTOR_CONFIG_PATH:-${PREFIX}/Cubelet/config/cubestor.co
 patch_cubelet_cubestor() {
   local enabled="$1"
   python3 - "${CUBELET_CONFIG}" "${enabled}" "${cubestorcli_path}" \
-    "${socket_path}" "${local_dir}" "${remote_dir}" "${cubestor_conf}" <<'PY'
+    "${socket_path}" "${local_dir}" "${share_dir}" "${cubestor_conf}" <<'PY'
 import pathlib
 import re
 import sys
@@ -96,7 +96,7 @@ fi
 [[ "${ONE_CLICK_ENABLE_CUBESTOR:-0}" == "1" ]] \
   || die "set ONE_CLICK_ENABLE_CUBESTOR=1 in ${ENV_FILE}"
 [[ -x "${cubestorcli_path}" ]] || die "cubestorcli is not executable: ${cubestorcli_path}"
-mkdir -p "${local_dir}" "${remote_dir}"
+mkdir -p "${local_dir}" "${share_dir}"
 patch_cubelet_cubestor true
 systemctl daemon-reload
 systemctl enable cube-sandbox-cubestor.service
@@ -109,4 +109,4 @@ for _ in $(seq 1 50); do
 done
 [[ -S "${socket_path}" ]] || die "Cubestor socket was not created: ${socket_path}"
 systemctl restart cube-sandbox-cubelet.service
-log "Cubestor storage is ready: local=${local_dir} remote=${remote_dir} socket=${socket_path}"
+log "Cubestor storage is ready: local=${local_dir} share=${share_dir} socket=${socket_path}"

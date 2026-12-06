@@ -43,7 +43,7 @@ Cubestor 明确把**卷的生命周期管理（控制面）**与**在线块读�
 
 ::: info 待补配图：Cubestor 数据面与控制面整体内部结构
 - **建议来源**：`cubestor.html` →「存储设计」→「总览：挂载 / 读写 / 上传」→「挂载为 /dev 接入」（或「cubestord 数据面读写」）
-- **画面内容**：展示 `cubestord` 内部 Frontend（`nvme` / `nbd`）与 Backend（`overlay` / `local`）分层、控制面 `cubestorcli` 的 `prepare / attach / clone / sync` 入口，以及同名 `local` + `remote` 合成 `/dev/nvmeXnY` 逻辑块设备接入沙箱的关系。
+- **画面内容**：展示 `cubestord` 内部 Frontend（`nvme` / `nbd`）与 Backend（`overlay` / `local`）分层、控制面 `cubestorcli` 的 `prepare / attach / clone / sync` 入口，以及同名 `local` + `share` 合成 `/dev/nvmeXnY` 逻辑块设备接入沙箱的关系。
 - **补图方式**：截图保存至 `docs/assets/cubestor-internal-overview.png`，并替换本块为：
   `<p align="center"><img src="../../assets/cubestor-internal-overview.png" alt="Cubestor 控制面与数据面结构" width="720"></p>`
 :::
@@ -82,7 +82,7 @@ Cubestor 明确把**卷的生命周期管理（控制面）**与**在线块读�
 
 ::: info 待补配图：Attach 挂接与逻辑卷导出过程
 - **建议来源**：`cubestor.html` →「存储设计」→「Attach 挂载」（建议截取第 3 步「导出 /dev 设备」或第 4 步「接入沙箱并处理读写」）
-- **画面内容**：同名 `local` 与 `remote` 校验头部和分段布局一致后由 `cubestord` 组合成连续虚拟块地址空间，经回环 NVMe/TCP 导出为 `/dev/nvmeXnY` 接入沙箱 MVM。
+- **画面内容**：同名 `local` 与 `share` 校验头部和分段布局一致后由 `cubestord` 组合成连续虚拟块地址空间，经回环 NVMe/TCP 导出为 `/dev/nvmeXnY` 接入沙箱 MVM。
 - **补图方式**：截图保存至 `docs/assets/cubestor-internal-attach.png`，并替换本块为：
   `<p align="center"><img src="../../assets/cubestor-internal-attach.png" alt="Cubestor Attach 挂载过程" width="720"></p>`
 :::
@@ -93,7 +93,7 @@ Cubestor 明确把**卷的生命周期管理（控制面）**与**在线块读�
 
 | 后端模式 | 目录/存储组成 | 适用场景 |
 |---|---|---|
-| **`overlay`** | `local-dir`（本地可写层）+ 共享基线（`remote`） | 多节点集群共享模板与快照，支持跨机恢复 |
+| **`overlay`** | `local-dir`（本地可写层）+ 共享基线（`share`） | 多节点集群共享模板与快照，支持跨机恢复 |
 | **`local`** | 单目录单副本（无共享基线） | 单机部署，无需发布与跨机迁移 |
 
 在 `overlay` 模式下，本地层始终是宿主机本地文件（XFS 等 POSIX 文件系统），而**共享基线层支持三种互斥接入方式**：
@@ -138,7 +138,7 @@ shared-dir   shared-plugin   shared-grpc
 
 | 区域 | 大小 / 粒度 | 核心内容与语义 |
 |---|---|---|
-| **全局头** | 4 KiB（偏移 0） | 字节序标记 `0x01020304`、magic `CUBESTOR`、版本、块大小（512 B–1 MiB，默认 4 KiB）、虚拟大小、分段几何参数、全局标志（`FULL` / `JOURNAL`）、`last_sync_time`、`priority`（回收优先级）。`local` 与 `remote` 同时打开时逐项强校验几何一致 |
+| **全局头** | 4 KiB（偏移 0） | 字节序标记 `0x01020304`、magic `CUBESTOR`、版本、块大小（512 B–1 MiB，默认 4 KiB）、虚拟大小、分段几何参数、全局标志（`FULL` / `JOURNAL`）、`last_sync_time`、`priority`（回收优先级）。`local` 与 `share` 同时打开时逐项强校验几何一致 |
 | **本地头** | 4 KiB（默认偏移 4096） | 记录本节点工作副本身份：`sync_state`（0 未发布 / 1 已发布）、本地标志（`FOLLOW` / `DELTA` / `FALLBACK`）、`name`/`uuid`、父卷 `base_name`/`base_uuid`、`alloc_loaded_pages` 与各时间戳。**共享基线文件保留该页位置但始终为空洞**，确保基线跨机共享不携带任何单节点身份 |
 | **块映射（Block Map）** | 4 B / 虚拟块（`u32`） | `0` = 空缺（继续查父卷/基线）；`0xffffffff` = 显式零；最高位为 `1` = `FROM_SHARED` 本地缓存副本（读本地、发布时跳过）；普通块号 `1..chunk_blocks` = 本地新写数据块 |
 | **分配位图（Alloc Bitmap）** | 1 bit / 物理块 | 标记本段已分配物理块。物理块号在段内**只增不减**、不回收复用，彻底避免并发读取或旧映射撞上被复用的块号；发布时合并进共享基线分配位图 |
@@ -162,17 +162,17 @@ shared-dir   shared-plugin   shared-grpc
   │     └── 变更位=1 或关闭 FOLLOW ──→ 直接读 local 物理块
   └── 空缺 (0)
         ├── 父卷可用且未改写 ───────→ 读父卷（复用页缓存）
-        └── 否则查 remote 共享基线
+        └── 否则查 share 共享基线
               ├── 基线有数据 ───────→ 读基线；若 I/O ≤ 256 KiB 且配额允许则 copy-up 到 local 并标 FROM_SHARED
               └── 基线无数据 ───────→ 返回零页
 ```
 
-- **共享缓存（copy-up）**：从 `remote` 读取后，若单次读取不超过 `shared-cache-max-io`（默认 256 KiB）且本地配额充足，会异步释放读锁并在页锁保护下把数据块复制到 `local`，映射项置 `FROM_SHARED` 标记。后续读直接命中本地 XFS，而 `sync` 上传时会自动跳过这类纯缓存块。
+- **共享缓存（copy-up）**：从 `share` 读取后，若单次读取不超过 `shared-cache-max-io`（默认 256 KiB）且本地配额充足，会异步释放读锁并在页锁保护下把数据块复制到 `local`，映射项置 `FROM_SHARED` 标记。后续读直接命中本地 XFS，而 `sync` 上传时会自动跳过这类纯缓存块。
 - **`FOLLOW` 父卷复用**：子卷在本地头记录父卷 `name` 与 `base_uuid`，且打开时严格核对块大小、分段布局与容量；未改写块直接读取父卷物理块，使同节点由同一模板或快照派生的多个沙箱共享同一份内核页缓存。`cubestord` 约每 4096 次跟随读检查父卷是否仍存在，若父卷已被回收则自动卸载父卷引用、无缝回退到子卷本地副本与共享基线。
 
-::: info 待补配图：数据面读路径（本地命中 / 穿透 remote / copy-up 回填）
+::: info 待补配图：数据面读路径（本地命中 / 穿透 share / copy-up 回填）
 - **建议来源**：`cubestor.html` →「存储设计」→「读路径」（建议截取第 2 步「命中本地块」或第 4 步「按策略缓存回填」）
-- **画面内容**：沙箱读请求经 `/dev` 到 `cubestord`，按虚拟块 P 查 `local` 块映射表，本地命中直接读物理块，空缺时穿透 `remote` 读共享基线并按阈值 copy-up 回填 `local` 标 `FROM_SHARED`。
+- **画面内容**：沙箱读请求经 `/dev` 到 `cubestord`，按虚拟块 P 查 `local` 块映射表，本地命中直接读物理块，空缺时穿透 `share` 读共享基线并按阈值 copy-up 回填 `local` 标 `FROM_SHARED`。
 - **补图方式**：截图保存至 `docs/assets/cubestor-read-path.png`，并替换本块为：
   `<p align="center"><img src="../../assets/cubestor-read-path.png" alt="Cubestor 读路径" width="720"></p>`
 :::
@@ -188,7 +188,7 @@ shared-dir   shared-plugin   shared-grpc
 
 1. 按虚拟页取得卷内 **1024 把页锁**之一（不同虚拟页写入完全并行，互不等待）；
 2. **对齐整块写**：若已有本地物理块则原地覆盖，否则从本段分配位图选取空闲物理块号。数据 `pwrite` 到 `local` 数据区在**卷信息锁之外**完成，避免大块写盘阻塞其他页并发读；写成功后才进入卷信息写锁更新块映射、分配位与变更位（置 `1`）。若覆盖的是 `FROM_SHARED` 缓存块，则清掉该标记、保留原块号，使其成为待发布脏块；
-3. **非对齐写**：在卷信息写锁内先读出旧块（local / 父卷 / remote），合并新字节后整块写回并更新映射；
+3. **非对齐写**：在卷信息写锁内先读出旧块（local / 父卷 / share），合并新字节后整块写回并更新映射；
 4. **失败回滚与不可变保护**：写入失败时回滚未提交的映射改动，变更位不提前置位；已标记 `sync_state=1`（已发布）的本地层拒绝设备写，继续写前必须先 `clone` 新层。
 5. **`write_zeroes`**：将目标范围标记为显式零（带 `NO_HOLE` 时保留分配位，`FAST_ZERO` 要求偏移与长度对齐到块大小）。
 
@@ -229,25 +229,25 @@ shared-dir   shared-plugin   shared-grpc
 `cubestorcli` 通过三类核心数据流操作完成本地层与共享基线之间的转换：
 
 ```text
-共享基线 (remote)  ── prepare（仅复制全局头与前缀）──→ 本地层可读写（按需穿透读）
+共享基线 (share)   ── prepare（仅复制全局头与前缀）──→ 本地层可读写（按需穿透读）
 本地父卷 (local)   ── clone（CoW 视图 + 更新本地头）──→ 子卷可读写（支持 FOLLOW / DELTA）
 已改本地层 (local) ── sync（仅传增量脏块 + 置 FULL） ──→ 共享基线更新，本地层锁定已发布
 ```
 
 ### `prepare`（按需准备本地层）
 
-当目标节点本地尚无同名工作卷时，`prepare` 从共享基线复制 4 KiB 全局头（清除 `FULL` 标志、`last_sync_time` 置 `0`）以及第一段元数据之前的前缀，写入本节点本地头，**不复制任何分段的映射表、位图和数据块**。生成的本地卷块映射初始为空，所有读请求在访问时才按需穿透 `remote`。
+当目标节点本地尚无同名工作卷时，`prepare` 从共享基线复制 4 KiB 全局头（清除 `FULL` 标志、`last_sync_time` 置 `0`）以及第一段元数据之前的前缀，写入本节点本地头，**不复制任何分段的映射表、位图和数据块**。生成的本地卷块映射初始为空，所有读请求在访问时才按需穿透 `share`。
 
 ### `clone`（克隆派生子卷）
 
 1. 对仍挂接的可变源卷先执行 `flush` 稳态（不可变模板/快照可跳过），持有源卷锁防止回收误删；
-2. 优先利用底层 XFS / JuiceFS 的 reflink / `copy_file_range` 复制 `local` 与 `remote` 逻辑视图；
+2. 优先利用底层 XFS / JuiceFS 的 reflink / `copy_file_range` 复制 `local` 与 `share` 逻辑视图；
 3. 仅修补子卷本地头中的 `name`、新 `uuid`、`base_name`、`base_uuid`、`local_clone_time` 与标志，并清空变更位图；
 4. 若父卷已发布且共享基线带 `FULL`，为子卷打上 `DELTA` 标记（后续 `sync` 仅传增量）；通过 `--follow true/false` 决定未改写块是否复用父卷页缓存。
 
 ::: info 待补配图：Clone 克隆流程（视图复制、身份更新与重置变更位）
 - **建议来源**：`cubestor.html` →「存储设计」→「Clone 克隆」（建议截取第 2 步「复制两层文件视图」或第 3 步「更新身份与重置变更位」）
-- **画面内容**：父卷与子卷的 `local / remote` 四行对比，展示视图复制、子卷本地头写入新 UUID 与清空变更位图，以及子卷独立写入。
+- **画面内容**：父卷与子卷的 `local / share` 四行对比，展示视图复制、子卷本地头写入新 UUID 与清空变更位图，以及子卷独立写入。
 - **补图方式**：截图保存至 `docs/assets/cubestor-clone-flow.png`，并替换本块为：
   `<p align="center"><img src="../../assets/cubestor-clone-flow.png" alt="Cubestor Clone 克隆流程" width="720"></p>`
 :::
@@ -255,13 +255,13 @@ shared-dir   shared-plugin   shared-grpc
 ### `sync`（增量发布到共享基线）
 
 1. **筛选脏块**：带 `DELTA` 标记的卷只扫描变更位图 = `1` 的虚拟块，自动跳过映射带 `FROM_SHARED` 的纯缓存块；显式零同步写入基线显式零；
-2. **先写数据与分配位图**：将变化块数据写入 `remote`（支持 `--iops` / `--bandwidth` 限速），并在基线分配位图中**先于块映射**占住对应物理块号，保证并发克隆不会看到未占位的块号；
+2. **先写数据与分配位图**：将变化块数据写入 `share`（支持 `--iops` / `--bandwidth` 限速），并在基线分配位图中**先于块映射**占住对应物理块号，保证并发克隆不会看到未占位的块号；
 3. **提交基线并置 `FULL`**：写入基线块映射与全局头，执行 `fsync` 确保落稳至对象存储，更新 `last_sync_time` 并置 `FULL`；
 4. **锁定本地层**：将本地头 `sync_state` 置为 `1`（已发布，不可再写或重复发布；继续写需先 `clone` 新层）。
 
 ::: info 待补配图：Sync 增量上传到共享基线流程
 - **建议来源**：`cubestor.html` →「存储设计」→「Sync 上传」（建议截取第 2 步「写入数据并合并分配位」或第 3 步「提交共享映射并置 FULL」）
-- **画面内容**：筛选 `local` 变更位 = 1 的脏块（跳过 `FROM_SHARED`），写入 `remote` 数据区并先占住远端分配位图，再提交远端块映射、置 `FULL` 并锁定本地 `sync_state`。
+- **画面内容**：筛选 `local` 变更位 = 1 的脏块（跳过 `FROM_SHARED`），写入 `share` 数据区并先占住共享层分配位图，再提交共享层块映射、置 `FULL` 并锁定本地 `sync_state`。
 - **补图方式**：截图保存至 `docs/assets/cubestor-sync-flow.png`，并替换本块为：
   `<p align="center"><img src="../../assets/cubestor-sync-flow.png" alt="Cubestor Sync 增量上传流程" width="720"></p>`
 :::
