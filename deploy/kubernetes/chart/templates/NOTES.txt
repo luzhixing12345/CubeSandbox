@@ -118,6 +118,24 @@ WARNING (host change; helm rollback does NOT undo kernel/GRUB):
   With bootstrap.pvmHostKernel.enabled=true, this release may install a host kernel
   and reboot nodes labeled allow-pvm-bootstrap (via cube-node-pvm).
 {{- end }}
+{{- $csNotes := .Values.cubeCubestor | default dict -}}
+{{- $csDaemonNotes := $csNotes.daemon | default dict -}}
+{{- if hasKey $csDaemonNotes "threads" -}}
+{{- $csThreadsVal := index $csDaemonNotes "threads" -}}
+{{- if and (not (kindIs "invalid" $csThreadsVal)) (ne (toString $csThreadsVal) "") -}}
+{{- $csThreadsStr := toString $csThreadsVal -}}
+{{- if kindIs "float64" $csThreadsVal -}}
+{{- $csThreadsStr = ternary (printf "%.0f" $csThreadsVal) (printf "%v" $csThreadsVal) (eq (float64 ($csThreadsVal | int64)) $csThreadsVal) -}}
+{{- end }}
+
+WARNING (cubeCubestor.daemon.threads is deprecated and ignored):
+  cubeCubestor.daemon.threads={{ $csThreadsStr }} has no effect and is no longer written to
+  cubestor.conf; cubestord derives worker threads automatically from online CPUs
+  (4x, clamped to 16..=256). Remove cubeCubestor.daemon.threads from your values
+  file (or pass --set cubeCubestor.daemon.threads=null on upgrade) to silence
+  this warning.
+{{- end }}
+{{- end }}
 {{- $obsNotes := .Values.observability | default dict -}}
 {{- $obsTracesNotes := $obsNotes.traces | default dict -}}
 {{- if and (not ($obsNotes.enabled | default false)) (or ($obsTracesNotes.enabled | default false) (($obsTracesNotes.guest | default dict).enabled | default false)) }}

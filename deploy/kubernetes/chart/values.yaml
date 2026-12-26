@@ -1405,7 +1405,6 @@ cubeCubestor:
     # Kernel module parameter for ublk mode (applied on first modprobe ublk_drv).
     ublksMax: 10240
   daemon:
-    threads: 16
     logLevel: info
     verifyCrc: false
     verifyPolicy: abort

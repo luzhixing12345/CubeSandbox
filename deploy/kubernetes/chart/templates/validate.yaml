@@ -812,7 +812,6 @@ away from CubeMaster means one of the two Pods cannot attach the volume.
   (dict "name" "cubeCubestor.frontend.nbdsMax" "map" $fe "key" "nbdsMax" "min" 1 "max" 0)
   (dict "name" "cubeCubestor.frontend.nbdMaxPart" "map" $fe "key" "nbdMaxPart" "min" 0 "max" 0)
   (dict "name" "cubeCubestor.frontend.ublksMax" "map" $fe "key" "ublksMax" "min" 1 "max" 0)
-  (dict "name" "cubeCubestor.daemon.threads" "map" $dm "key" "threads" "min" 1 "max" 0)
   (dict "name" "cubeCubestor.daemon.reclaim" "map" $dm "key" "reclaim" "min" 0 "max" 2)
   (dict "name" "cubeCubestor.daemon.reclaimInterval" "map" $dm "key" "reclaimInterval" "min" 1 "max" 0)
   (dict "name" "cubeCubestor.daemon.sharedFallbackLow" "map" $dm "key" "sharedFallbackLow" "min" 0 "max" 0)

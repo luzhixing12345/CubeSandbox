@@ -1237,6 +1237,10 @@ test_cubestor_release_and_runtime_wiring() {
   assert_contains "${env_example}" 'CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestor/cubestord.ctl'
   assert_contains "${env_example}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
   assert_not_contains "${env_example}" 'CUBE_CUBESTOR_CUBESTORD_PATH='
+  assert_not_contains "${env_example}" 'CUBE_CUBESTOR_THREADS='
+  assert_contains "${install_sh}" 'remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS"'
+  assert_contains "${install_sh}" 'WARNING: CUBE_CUBESTOR_THREADS='
+  assert_not_contains "${install_sh}" 'upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS"'
   assert_contains "${install_sh}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE_INT_DEFAULT="cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
   assert_contains "${install_sh}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE_CN_DEFAULT="cube-sandbox-cn.tencentcloudcr.com/cube-sandbox/cubestord:'
   assert_contains "${install_sh}" 'systemctl restart cube-sandbox-cubestor.service'
@@ -1270,12 +1274,15 @@ test_cubestor_release_and_runtime_wiring() {
   cat > "${old_env}" <<'EOF'
 CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestord.ctl
 CUBE_CUBESTOR_CUBESTORD_PATH=/usr/local/bin/cubestord
+CUBE_CUBESTOR_THREADS=16
 CUBE_CUBESTOR_CUBESTORD_IMAGE=
 EOF
   merge_env_three_way "${env_example}" "${old_env}" "" "" "${merged_env}" "${merged_diff}" 2>/dev/null
   assert_contains "${merged_env}" 'CUBE_CUBESTOR_CONTROL_SOCKET=/run/cubestor/cubestord.ctl'
   assert_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_IMAGE=cube-sandbox-int.tencentcloudcr.com/cube-sandbox/cubestord:'
   assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_CUBESTORD_PATH'
+  assert_not_contains "${merged_env}" 'CUBE_CUBESTOR_THREADS'
+  assert_contains "${merged_diff}" '  - CUBE_CUBESTOR_THREADS'
   cat > "${old_env}" <<'EOF'
 CUBE_CUBESTOR_CUBESTORD_IMAGE=my-registry.internal/cubestord:custom
 EOF

@@ -51,7 +51,8 @@ setup() {
   UBLK_PORT=10810
   NVME_IO_QUEUES=4
   unset CUBE_CUBESTOR_RECLAIM CUBE_CUBESTOR_RECLAIM_LOW CUBE_CUBESTOR_RECLAIM_HIGH \
-    CUBE_CUBESTOR_RECLAIM_INTERVAL CUBE_CUBESTOR_SYNC_IOPS CUBE_CUBESTOR_SYNC_BANDWIDTH
+    CUBE_CUBESTOR_RECLAIM_INTERVAL CUBE_CUBESTOR_SYNC_IOPS CUBE_CUBESTOR_SYNC_BANDWIDTH \
+    CUBE_CUBESTOR_THREADS
   write_cubestor_conf >/dev/null
 }
 
@@ -127,6 +128,30 @@ write_cubestor_conf >/dev/null
 [[ -f "${CUBESTOR_CONF}" ]] || fail "cubestor.conf not written"
 grep -q 'Shared by cubestord and cubestorcli' "${CUBESTOR_CONF}" \
   || fail "generated header missing"
+
+echo "== threads is omitted so cubestord auto-derives it, and legacy CUBE_CUBESTOR_THREADS is ignored with a warning"
+setup
+if grep -Eq '^[[:space:]]*threads[[:space:]]*=' "${CUBESTOR_CONF}"; then
+  fail "cubestor.conf must not emit threads when CUBE_CUBESTOR_THREADS is unset"
+fi
+(
+  log() { printf '[cubestor] %s\n' "$*"; }
+  unset CUBE_CUBESTOR_THREADS
+  write_cubestor_conf
+) > "${TMP_DIR}/threads-unset.log"
+if grep -Fq 'CUBE_CUBESTOR_THREADS' "${TMP_DIR}/threads-unset.log"; then
+  fail "unset CUBE_CUBESTOR_THREADS must not emit a deprecation warning"
+fi
+(
+  log() { printf '[cubestor] %s\n' "$*"; }
+  export CUBE_CUBESTOR_THREADS=16
+  write_cubestor_conf
+) > "${TMP_DIR}/threads-legacy.log"
+if grep -Eq '^[[:space:]]*threads[[:space:]]*=' "${CUBESTOR_CONF}"; then
+  fail "legacy CUBE_CUBESTOR_THREADS must be ignored and not written to cubestor.conf"
+fi
+grep -Fq 'WARNING: CUBE_CUBESTOR_THREADS=16 is deprecated and ignored' "${TMP_DIR}/threads-legacy.log" \
+  || fail "legacy CUBE_CUBESTOR_THREADS must log a deprecation warning"
 
 echo "== ublk emits default port 10810 and unsupported frontends fail fast"
 setup

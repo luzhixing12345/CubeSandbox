@@ -2474,6 +2474,9 @@ DEPRECATED_KEYS = {
     # cubestord now runs as a Docker container image (CUBE_CUBESTOR_CUBESTORD_IMAGE);
     # the old host binary path knob is obsolete.
     "CUBE_CUBESTOR_CUBESTORD_PATH",
+    # cubestord derives worker threads automatically from online CPUs (4x, clamped
+    # to 16..=256); the old deployment knob is obsolete and ignored.
+    "CUBE_CUBESTOR_THREADS",
     # Build-machine knobs used to live in env.example and could leak into
     # .one-click.env. They now live in build.env.example and are unused at
     # install/runtime, so drop them on upgrade instead of keeping them extra.

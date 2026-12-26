@@ -679,4 +679,52 @@ grep -q '/data/cubelet/storage/cubestor/share' "$TMP_DIR/on.yaml" \
 awk '/name: cs-on-cube-node-runtime-test/,/^---$/' "$TMP_DIR/on.yaml" | grep -q 'test -S "/run/cubestor/cubestord.ctl"' \
   || { echo "node-runtime-test must check Cubestor control socket" >&2; exit 1; }
 
+# cubestord derives worker threads automatically: cubestor.conf must omit threads,
+# and legacy cubeCubestor.daemon.threads values are ignored with a NOTES warning
+# without failing validation or churning the rendered ConfigMap / Pod template.
+if grep -Eq '^[[:space:]]*threads[[:space:]]*=' "$TMP_DIR/on.yaml"; then
+  echo "default cubestor.conf must omit threads so cubestord derives worker threads automatically" >&2
+  exit 1
+fi
+helm template cs-on "$CHART_DIR" $COMMON_SETS \
+  --set cubeCubestor.enabled=true \
+  --set cubeCubestor.daemon.threads=16 > "$TMP_DIR/legacy-threads.yaml"
+if grep -Eq '^[[:space:]]*threads[[:space:]]*=' "$TMP_DIR/legacy-threads.yaml"; then
+  echo "legacy cubeCubestor.daemon.threads=16 must be ignored and not written to cubestor.conf" >&2
+  exit 1
+fi
+name_legacy_threads=$(conf_name "$TMP_DIR/legacy-threads.yaml")
+[ "$name_on" = "$name_legacy_threads" ] \
+  || { echo "deprecated cubeCubestor.daemon.threads must not change Cubestor ConfigMap hash (got $name_on / $name_legacy_threads)" >&2; exit 1; }
+legacy_threads_tpl=$(sed -n '/^  template-cube-cubestor.yaml: |/,/^  template-cube-node.yaml: |/p' "$TMP_DIR/legacy-threads.yaml")
+[ "$nvme_tpl_base" = "$legacy_threads_tpl" ] \
+  || { echo "deprecated cubeCubestor.daemon.threads must not churn cube-cubestor template" >&2; exit 1; }
+# Even invalid legacy values (e.g. 0 or non-numeric) must not fail upgrades now that the knob is ignored.
+helm template cs-legacy-threads-bad "$CHART_DIR" $COMMON_SETS \
+  --set cubeCubestor.enabled=true \
+  --set-string cubeCubestor.daemon.threads=legacy > "$TMP_DIR/legacy-threads-bad.yaml"
+
+cp -a "$CHART_DIR" "$TMP_DIR/notes-chart"
+{ printf 'notes: |\n'; sed 's/^/  /' "$TMP_DIR/notes-chart/templates/NOTES.txt"; } \
+  > "$TMP_DIR/notes-chart/templates/notes-render.yaml"
+render_notes() {
+  helm template cs-notes "$TMP_DIR/notes-chart" $COMMON_SETS \
+    --show-only templates/notes-render.yaml "$@"
+}
+render_notes > "$TMP_DIR/notes-default.txt"
+if grep -Fq 'WARNING (cubeCubestor.daemon.threads is deprecated and ignored):' "$TMP_DIR/notes-default.txt"; then
+  echo "default render must not warn about deprecated cubeCubestor.daemon.threads" >&2
+  exit 1
+fi
+render_notes --set cubeCubestor.daemon.threads=16 > "$TMP_DIR/notes-legacy-threads.txt"
+grep -Fq 'WARNING (cubeCubestor.daemon.threads is deprecated and ignored):' "$TMP_DIR/notes-legacy-threads.txt" \
+  || { echo "legacy cubeCubestor.daemon.threads=16 must emit a deprecation warning in NOTES.txt" >&2; exit 1; }
+grep -Fq 'cubeCubestor.daemon.threads=16 has no effect' "$TMP_DIR/notes-legacy-threads.txt" \
+  || { echo "NOTES.txt deprecation warning must show the ignored value" >&2; exit 1; }
+render_notes --set cubeCubestor.daemon.threads=null > "$TMP_DIR/notes-null-threads.txt"
+if grep -Fq 'WARNING (cubeCubestor.daemon.threads is deprecated and ignored):' "$TMP_DIR/notes-null-threads.txt"; then
+  echo "cubeCubestor.daemon.threads=null must silence the deprecation warning" >&2
+  exit 1
+fi
+
 echo "cubestor chart guard passed"

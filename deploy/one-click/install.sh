@@ -584,11 +584,20 @@ UPGRADE_BACKUP_DIR=""
 CUBESTOR_OLD_KEY_PRESENT=0
 CUBESTOR_LEGACY_KEPT_OFF=0
 CUBESTOR_START_RC=0
+CUBESTOR_DEPRECATED_THREADS="${CUBE_CUBESTOR_THREADS:-}"
 if [[ "${INSTALL_MODE}" == "upgrade" ]]; then
   RUNTIME_ENV_OLD="${INSTALL_PREFIX}/.one-click.env"
   ensure_file "${RUNTIME_ENV_OLD}"
   if grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?ONE_CLICK_ENABLE_CUBESTOR=' "${RUNTIME_ENV_OLD}"; then
     CUBESTOR_OLD_KEY_PRESENT=1
+  fi
+  if [[ -z "${CUBESTOR_DEPRECATED_THREADS}" ]]; then
+    _old_cubestor_threads="$(sed -nE 's/^[[:blank:]]*(export[[:blank:]]+)?CUBE_CUBESTOR_THREADS=//p' "${RUNTIME_ENV_OLD}" | tail -n 1 || true)"
+    _old_cubestor_threads="${_old_cubestor_threads#\"}"
+    _old_cubestor_threads="${_old_cubestor_threads%\"}"
+    _old_cubestor_threads="${_old_cubestor_threads#\'}"
+    _old_cubestor_threads="${_old_cubestor_threads%\'}"
+    CUBESTOR_DEPRECATED_THREADS="${_old_cubestor_threads}"
   fi
   reject_shared_idle_settings "${RUNTIME_ENV_OLD}"
 
@@ -2384,7 +2393,10 @@ CUBE_CUBESTOR_NVME_IO_QUEUES="${CUBE_CUBESTOR_NVME_IO_QUEUES:-4}"
 CUBE_CUBESTOR_NVME_PORT="${CUBE_CUBESTOR_NVME_PORT:-4420}"
 CUBE_CUBESTOR_NBD_PORT="${CUBE_CUBESTOR_NBD_PORT:-10809}"
 CUBE_CUBESTOR_UBLK_PORT="${CUBE_CUBESTOR_UBLK_PORT:-10810}"
-CUBE_CUBESTOR_THREADS="${CUBE_CUBESTOR_THREADS:-16}"
+if [[ -n "${CUBESTOR_DEPRECATED_THREADS:-}" ]]; then
+  log "WARNING: CUBE_CUBESTOR_THREADS=${CUBESTOR_DEPRECATED_THREADS} is deprecated and ignored; cubestord derives worker threads automatically from online CPUs (4x, clamped to 16..=256)"
+fi
+unset CUBE_CUBESTOR_THREADS
 CUBE_CUBESTOR_LOG_LEVEL="${CUBE_CUBESTOR_LOG_LEVEL:-info}"
 CUBE_CUBESTOR_CONTROL_SOCKET="${CUBE_CUBESTOR_CONTROL_SOCKET:-/run/cubestor/cubestord.ctl}"
 CUBE_CUBESTOR_CUBESTORCLI_PATH="${CUBE_CUBESTOR_CUBESTORCLI_PATH:-/usr/local/bin/cubestorcli}"
@@ -2878,7 +2890,7 @@ upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NVME_IO_QUEUES" "${CUBE_CUBES
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NVME_PORT" "${CUBE_CUBESTOR_NVME_PORT}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_NBD_PORT" "${CUBE_CUBESTOR_NBD_PORT}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_UBLK_PORT" "${CUBE_CUBESTOR_UBLK_PORT}"
-upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS" "${CUBE_CUBESTOR_THREADS}"
+remove_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_THREADS"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_LOG_LEVEL" "${CUBE_CUBESTOR_LOG_LEVEL}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CONTROL_SOCKET" "${CUBE_CUBESTOR_CONTROL_SOCKET}"
 upsert_env_kv "${RUNTIME_ENV_FILE}" "CUBE_CUBESTOR_CUBESTORCLI_PATH" "${CUBE_CUBESTOR_CUBESTORCLI_PATH}"
